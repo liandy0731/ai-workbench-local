@@ -1,0 +1,1221 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""智能工作台本地服务 v2：可编辑看板 + JSON 数据读写 API。
+
+用法: python serve.py            （自动选端口 + 自动开浏览器）
+      python serve.py --no-browser（不起浏览器）
+
+v2 改进：
+- 端口探测从「能否连上」升级为「连上的是不是本工作台」（避免被其他程序占用的端口误判）
+- 端口被占用时自动顺延 8766/8767...，并把实际端口写入 _server_port.txt
+- 绑定 127.0.0.1，避免防火墙弹窗
+- 服务真正监听成功后才打开浏览器（消除 2 秒竞态）
+- 响应头加 no-store，避免浏览器缓存旧页面
+"""
+import datetime
+import json
+import os
+import shutil
+import socket
+import subprocess
+import sys
+import threading
+import time
+import urllib.parse
+import urllib.request
+import webbrowser
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+
+BASE = os.path.dirname(os.path.abspath(__file__))
+DATA = os.path.join(BASE, "data.json")
+PENDING = os.path.join(BASE, "pending_review.json")
+PORT_FILE = os.path.join(BASE, "_server_port.txt")
+
+# pythonw / 无控制台环境下 sys.stdout 为 None，print 会直接抛错导致服务启动失败。
+# 此时把输出重定向到日志文件，既保命又便于排查。
+if sys.stdout is None or sys.stderr is None:
+    try:
+        _log = open(os.path.join(BASE, "_service.log"), "a", encoding="utf-8", buffering=1)
+        if sys.stdout is None:
+            sys.stdout = _log
+        if sys.stderr is None:
+            sys.stderr = _log
+    except Exception:
+        pass
+
+START_PORT = 8765
+PORT_TRY = 10
+APP_TAG = "workbench-v2"
+HOST = "127.0.0.1"
+BIND_HOST = HOST
+
+
+def lan_ip():
+    """取本机局域网 IP，供手机访问待审页"""
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        s.connect(("8.8.8.8", 80))
+        return s.getsockname()[0]
+    except Exception:
+        return "127.0.0.1"
+    finally:
+        s.close()
+
+
+def load_data():
+    if not os.path.exists(DATA):
+        return {"projects": [], "tasks": []}
+    try:
+        with open(DATA, encoding="utf-8") as f:
+            d = json.load(f)
+        if not isinstance(d, dict):
+            raise ValueError("bad root")
+        d.setdefault("projects", [])
+        d.setdefault("tasks", [])
+        return d
+    except Exception:
+        # 数据损坏时不覆盖，先备份
+        try:
+            os.replace(DATA, DATA + ".corrupt.bak")
+        except Exception:
+            pass
+        return {"projects": [], "tasks": []}
+
+
+def save_data(obj):
+    if not isinstance(obj, dict):
+        raise ValueError("payload must be object")
+    obj.setdefault("projects", [])
+    obj.setdefault("tasks", [])
+    tmp = DATA + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(obj, f, ensure_ascii=False, indent=2)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, DATA)
+
+
+def now_str():
+    return time.strftime("%Y-%m-%d %H:%M")
+
+
+def load_pending():
+    if not os.path.exists(PENDING):
+        return {"items": []}
+    try:
+        with open(PENDING, encoding="utf-8") as f:
+            d = json.load(f)
+        d.setdefault("items", [])
+        # 2026-11-07 老黄要四页卡：产出批阅回到工作台第④页「待阅队列」。
+        # 旧的三层屏蔽（数据层/同步层/展示层）全部解除；飞书群全文推送与备用批阅保留。
+        return d
+    except Exception:
+        return {"items": []}
+
+
+def save_pending(obj):
+    tmp = PENDING + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(obj, f, ensure_ascii=False, indent=2)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, PENDING)
+
+
+def register_from_draft(draft, note=""):
+    """把审核通过的草稿登记到看板（复用 add_task.py，保持数据写入逻辑唯一）"""
+    note_line = f"来源：需求待审队列｜交付物：{draft.get('deliverable') or '未明确'}"
+    if note:
+        note_line += f"｜审核补充：{note}"
+    cmd = [
+        sys.executable, os.path.join(BASE, "add_task.py"),
+        draft.get("title") or "未命名需求",
+        "--project", draft.get("project") or "无项目",
+        "--iu", draft.get("iu") or "重要不紧急",
+        "--status", "待处理",
+        "--progress", "需求待审已通过，等待处理",
+        "--note", note_line,
+    ]
+    if draft.get("due"):
+        cmd += ["--due", str(draft["due"])]
+    r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8",
+                       errors="replace", timeout=60)
+    return r.returncode == 0, (r.stdout or r.stderr or "").strip()
+
+
+
+# ===================== 审核通过后的三件套 =====================
+# 1) 本地落盘分析版  2) 写 Obsidian 台账与镜像  3) 入 WeKnora 知识库
+PIPE_CFG = os.path.join(BASE, "pipeline_config.json")
+
+
+def load_pipe_cfg():
+    try:
+        with open(PIPE_CFG, encoding="utf-8") as f:
+            return json.load(f)
+    except Exception:
+        return {"enabled": False}
+
+
+def _guess_folder(cfg, name):
+    for kw, folder in cfg.get("project_rules", []):
+        if kw in (name or ""):
+            return folder
+    return "未分类"
+
+
+def _project_tag(folder):
+    """项目A-尔康资金申报 -> 尔康资金申报；未分类 -> 其他"""
+    if folder in ("未分类", "", None):
+        return "其他"
+    return folder.split("-", 1)[1] if "-" in folder else folder
+
+
+def _wk_headers(cfg):
+    return {"X-API-Key": cfg["weknora_apikey"]}
+
+
+def _wk_tags(cfg, kb):
+    try:
+        import requests
+        r = requests.get(
+            f"{cfg['weknora_url']}/api/v1/knowledge-bases/{kb}/tags?page=1&page_size=100",
+            headers=_wk_headers(cfg), timeout=20,
+        )
+        data = (r.json() or {}).get("data") or {}
+        rows = data.get("data") if isinstance(data, dict) else data
+        return {t.get("name"): t.get("id") for t in (rows or []) if t.get("name")}
+    except Exception:
+        return {}
+
+
+def _wk_upload(cfg, kb, file_path, remote_name, tag_name=None, metadata=None):
+    import requests
+    form = {"fileName": remote_name}
+    if metadata:
+        form["metadata"] = json.dumps(metadata, ensure_ascii=False)
+    if tag_name:
+        tid = _wk_tags(cfg, kb).get(tag_name)
+        if tid:
+            form["tag_ids"] = tid
+    with open(file_path, "rb") as fh:
+        r = requests.post(
+            f"{cfg['weknora_url']}/api/v1/knowledge-bases/{kb}/knowledge/file",
+            headers=_wk_headers(cfg),
+            files={"file": (os.path.basename(file_path), fh)},
+            data=form, timeout=180,
+        )
+    if r.status_code == 409:
+        return "已存在，跳过"
+    body = r.json()
+    if not body.get("success"):
+        raise RuntimeError(str(body.get("error"))[:120])
+    return "入库 " + str(body.get("data", {}).get("id", ""))[:8]
+
+
+def _render_analysis(item, cfg):
+    d = item.get("draft") or {}
+    src = item.get("source_file") or "需求"
+    stem = os.path.splitext(src)[0]
+    out_dir = os.path.join(cfg["pipeline_dir"], "分析版")
+    os.makedirs(out_dir, exist_ok=True)
+    qs = [q for q in (d.get("questions") or []) if q]
+    lines = [
+        f"# 需求分析 · {stem}",
+        "",
+        f"**分析时间**：{item.get('created_at') or ''}　**审核通过**：{now_str()}　**来源**：{src}",
+        "",
+        "## 超哥要老黄干啥",
+        d.get("requirement") or "（未识别出明确需求）",
+        "",
+        "## 上下文关联",
+        d.get("background") or "（无）",
+        "",
+        "## 预期交付物",
+        d.get("deliverable") or "（未明确）",
+        "",
+        "## 需要跟超哥确认的问题",
+    ]
+    lines += [f"- {q}" for q in qs] if qs else ["- （无，需求明确）"]
+    lines += [
+        "",
+        "## 工作台登记",
+        f"- 标题：{d.get('title', '—')}",
+        f"- 项目：{d.get('project', '—')}　重要紧急度：{d.get('iu', '—')}　截止：{d.get('due') or '—'}",
+        "- 状态：待处理",
+    ]
+    note = (item.get("review") or {}).get("note") or ""
+    if note:
+        lines += ["", "## 审核补充（老黄确认）", note]
+    path = os.path.join(out_dir, f"{time.strftime('%Y-%m-%d_%H%M')}_{stem}.md")
+    with open(path, "w", encoding="utf-8") as f:
+        f.write("\n".join(lines) + "\n")
+    return path
+
+
+def _mirror_ob(cfg, item, report_path):
+    ob = cfg.get("ob_root")
+    if not ob:
+        raise RuntimeError("未配置 ob_root")
+    raw_dir = os.path.join(ob, "原始素材")
+    rep_dir = os.path.join(ob, "分析报告")
+    ledger = os.path.join(ob, "台账.md")
+    os.makedirs(raw_dir, exist_ok=True)
+    os.makedirs(rep_dir, exist_ok=True)
+    src_name = item.get("source_file") or "需求"
+    base = f"{time.strftime('%Y-%m-%d_%H%M')}_{os.path.splitext(src_name)[0]}"
+
+    src_path = os.path.join(cfg["pipeline_dir"], "inbox", "已处理", src_name)
+    if os.path.exists(src_path):
+        with open(src_path, encoding="utf-8", errors="replace") as f:
+            body = f.read()
+        with open(os.path.join(raw_dir, base + ".md"), "w", encoding="utf-8") as f:
+            f.write(f"---\ndate: {now_str()}\nsource: {src_name}\ntype: 超哥需求-原始素材\n---\n\n{body}")
+
+    shutil.copy2(report_path, os.path.join(rep_dir, base + ".md"))
+
+    d = item.get("draft") or {}
+    if not os.path.exists(ledger):
+        with open(ledger, "w", encoding="utf-8") as f:
+            f.write("# 超哥需求台账\n\n> 流水线自动追加，勿手改结构；详情见「分析报告」「原始素材」\n\n")
+    with open(ledger, "a", encoding="utf-8") as f:
+        f.write(
+            f"- {now_str()}｜[[{base}]]｜{d.get('title', '')}｜{d.get('project', '')}"
+            f"｜{d.get('deliverable', '')}｜截止 {d.get('due') or '—'}｜已通过待处理\n"
+        )
+    return base
+
+
+def _ingest(cfg, item, report_path):
+    src_name = item.get("source_file") or ""
+    folder = _guess_folder(cfg, src_name)
+    tag = _project_tag(folder)
+    notes = []
+    src_path = os.path.join(cfg["pipeline_dir"], "inbox", "已处理", src_name)
+    meta_base = {"project": folder, "origin": item.get("origin", "inbox")}
+    if os.path.exists(src_path):
+        notes.append("原始库：" + _wk_upload(
+            cfg, cfg["kb_raw"], src_path, f"{folder}/{src_name}", tag,
+            dict(meta_base, stage="原始")))
+    else:
+        notes.append("原始库：源文件未找到，跳过")
+    notes.append("分析库：" + _wk_upload(
+        cfg, cfg["kb_analysis"], report_path, f"{folder}/{os.path.basename(report_path)}", tag,
+        dict(meta_base, stage="分析")))
+    return notes
+
+
+def finalize_rejected(item):
+    """驳回之后的两件事（2026-11-05 老黄要求补的闭环）：
+    1. 反例写回流水线 context.md——watcher 分析时带最近上下文，下次同类内容不再误登记
+    2. OB 台账留痕——驳回原因可查，原始素材/录音转写本就在 OB，不删不丢
+    任一步失败不影响驳回本身。"""
+    notes = []
+    d = item.get("draft") or {}
+    reason = (item.get("review") or {}).get("reason") or "未填原因"
+    src = item.get("source_file") or "需求"
+    cfg = load_pipe_cfg()
+    try:
+        ctx = os.path.join(cfg["pipeline_dir"], "context.md")
+        with open(ctx, "a", encoding="utf-8") as f:
+            f.write(f"- {now_str()}｜驳回反例｜{d.get('title', '')}｜原因：{reason}（来源：{src}）\n")
+        notes.append("反例已写回流水线上下文")
+    except Exception as e:
+        notes.append("反例写回失败：" + str(e)[:80])
+    try:
+        ob = cfg.get("ob_root")
+        if ob:
+            ledger = os.path.join(ob, "台账.md")
+            if not os.path.exists(ledger):
+                with open(ledger, "w", encoding="utf-8") as f:
+                    f.write("# 超哥需求台账\n\n> 流水线自动追加，勿手改结构；详情见「分析报告」「原始素材」\n\n")
+            with open(ledger, "a", encoding="utf-8") as f:
+                f.write(f"- {now_str()}｜{d.get('title', '')}｜已驳回｜原因：{reason}｜来源：{src}\n")
+            notes.append("OB 台账已留痕")
+    except Exception as e:
+        notes.append("OB 台账留痕失败：" + str(e)[:80])
+    return notes
+
+
+def finalize_approved(item):
+    """通过之后：落盘分析版 → 写 OB 台账 → 入知识库。任一步失败不影响已登记。"""
+    cfg = load_pipe_cfg()
+    if not cfg.get("enabled"):
+        return ["未启用（pipeline_config.json 关闭或缺失）"]
+    notes = []
+    try:
+        report = _render_analysis(item, cfg)
+        notes.append("分析版：" + os.path.basename(report))
+    except Exception as e:
+        notes.append("分析版写入失败：" + str(e)[:80])
+        return notes
+    try:
+        notes.append("OB：" + _mirror_ob(cfg, item, report) + " 已入台账")
+    except Exception as e:
+        notes.append("OB 失败：" + str(e)[:80])
+    try:
+        notes += _ingest(cfg, item, report)
+    except Exception as e:
+        notes.append("入库失败：" + str(e)[:80])
+    return notes
+
+
+PIPELINE_DIR = r"D:\WorkBuddy\老黄专享\超哥需求"
+
+
+# ---------- 执行中页卡（2026-11-09 老黄：看不到后台有多少任务在跑，是 Codex 还是 DSH） ----------
+# 三路数据合起来才准：
+#   ① 需求会话档案 —— 哪一单状态还在「执行中 / 自检中」，以及当初派给了哪个执行器；
+#   ② 工作台批阅台账 —— 点过「批阅意见重做」的卡（它已从待阅队列消失，别让人以为丢了）；
+#   ③ 运行台账/<REQ>.json —— 独立 worker 每 5 秒报一次平安，用来区分「真在跑」和「卡死了」。
+# 会话状态本身看不出程序死活（服务重启杀掉 worker 时状态会永远卡在 executing），
+# 所以③是判断「可能卡住了」的关键，页面要直接说人话告警。
+RUNNING_STATUS = {
+    "analyzing":   "正在理解需求",
+    "executing":   "正在写产出",
+    "self_review": "正在自检",
+}
+ENGINE_NAME = {
+    "codex":     "Codex",
+    "dsh":       "DSH",
+    "workbuddy": "内置 AI（WorkBuddy）",
+}
+RUN_STALE_SEC = 90       # 心跳超过 90 秒没更新 → 疑似卡住
+RUN_START_GRACE = 300    # 刚派发 5 分钟内没牌子属正常（worker 还没来得及立牌）
+
+
+def _parse_dt(v):
+    t = str(v or "").strip().replace("/", "-")
+    if not t:
+        return None
+    for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M",
+                "%Y-%m-%dT%H:%M:%S", "%Y-%m-%d"):
+        try:
+            return datetime.datetime.strptime(t, fmt)
+        except ValueError:
+            continue
+    return None
+
+
+def _elapsed_text(sec):
+    sec = max(0, int(sec or 0))
+    if sec < 60:
+        return f"{sec} 秒"
+    if sec < 3600:
+        return f"{sec // 60} 分钟"
+    return f"{sec // 3600} 小时 {(sec % 3600) // 60} 分"
+
+
+def read_running():
+    """给「执行中」页卡用：现在有哪些任务在后台跑、谁在跑、跑了多久、有没有卡住。"""
+    now = datetime.datetime.now()
+    sess_dir = os.path.join(PIPELINE_DIR, "需求会话")
+    run_dir = os.path.join(PIPELINE_DIR, "运行台账")
+    items = {}
+
+    def slot(rid):
+        return items.setdefault(rid, {
+            "id": rid, "title": "", "engine_key": "", "engine": "未指定",
+            "stage": "", "status": "", "started_at": "", "started_ts": 0,
+            "round": 0, "redo_note": "", "output_dir": "",
+            "heartbeat_at": "", "alive": False, "has_marker": False,
+            "pid": None, "mode": "", "source": [],
+        })
+
+    # ① 会话档案：还在执行中的单子
+    last_finished = ""
+    if os.path.isdir(sess_dir):
+        for fn in sorted(os.listdir(sess_dir)):
+            if not fn.endswith(".json"):
+                continue
+            try:
+                with open(os.path.join(sess_dir, fn), encoding="utf-8") as f:
+                    s = json.load(f)
+            except Exception:
+                continue
+            st = s.get("status")
+            u = str(s.get("updated_at") or "")
+            if st not in RUNNING_STATUS:
+                if u > last_finished:
+                    last_finished = u
+                continue
+            rid = str(s.get("id") or fn[:-5])
+            it = slot(rid)
+            it["title"] = s.get("title") or rid
+            it["stage"] = RUNNING_STATUS[st]
+            it["status"] = st
+            it["round"] = int(s.get("self_review_round") or 0)
+            it["output_dir"] = s.get("output_dir") or ""
+            it["redo_note"] = str(s.get("redo_opinion") or "")[:120]
+            # CLI 挂了回退到内置模型时，台账上要显示真正在干活的那个
+            ek = "workbuddy" if s.get("workbuddy_fallback") else (s.get("executor") or "")
+            it["engine_key"] = ek
+            it["engine"] = ENGINE_NAME.get(ek, ek.upper() if ek else "未指定")
+            for k in ("redo_at", "updated_at", "created_at"):
+                dt = _parse_dt(s.get(k))
+                if dt:
+                    it["started_at"] = str(s.get(k))
+                    it["started_ts"] = dt.timestamp()
+                    break
+            it["source"].append("会话档案")
+
+    # ② 工作台台账：点过重做、卡已从待阅队列退出的单子
+    pend = load_pending().get("items", [])
+    for x in pend:
+        if x.get("status") != "redoing":
+            continue
+        rid = str(x.get("id") or "")
+        if not rid:
+            continue
+        it = slot(rid)
+        it["title"] = x.get("title") or it["title"] or rid
+        it["stage"] = "正在按你的批阅意见重做"
+        it["source"].append("重做卡")
+        raw = x.get("redo_started_at") or x.get("created_at")
+        dt = _parse_dt(raw)
+        if dt and (not it["started_ts"] or dt.timestamp() < it["started_ts"]):
+            it["started_at"], it["started_ts"] = str(raw), dt.timestamp()
+        if not it["redo_note"]:
+            it["redo_note"] = str(x.get("redo_note") or "")[:120]
+
+    # ③ 运行台账：worker 的心跳牌子
+    if os.path.isdir(run_dir):
+        for fn in sorted(os.listdir(run_dir)):
+            if not fn.endswith(".json") or fn.endswith(".tmp"):
+                continue
+            path = os.path.join(run_dir, fn)
+            try:
+                with open(path, encoding="utf-8") as f:
+                    m = json.load(f)
+            except Exception:
+                continue
+            rid = str(m.get("req_id") or fn[:-5])
+            hb = _parse_dt(m.get("heartbeat_at"))
+            fresh = bool(hb and (now - hb).total_seconds() <= RUN_STALE_SEC)
+            # 心跳还新鲜就一律算在跑（补出稿这类活不改会话状态，只靠牌子证明）。
+            # 心跳停了、会话档案又不在执行中（或压根找不到档案）→ 残留牌子，自愈清掉。
+            # 会话仍是 executing 的会留下来，那条正是要告警的「可能卡住了」。
+            if not fresh and rid not in items:
+                try:
+                    os.remove(path)
+                except OSError:
+                    pass
+                continue
+            it = slot(rid)
+            it["has_marker"] = True
+            it["pid"] = m.get("pid")
+            it["mode"] = m.get("mode") or ""
+            it["title"] = it["title"] or m.get("title") or rid
+            it["output_dir"] = it["output_dir"] or m.get("output_dir") or ""
+            if not it["engine_key"] and m.get("executor"):
+                ek = str(m["executor"])
+                it["engine_key"] = ek
+                it["engine"] = ENGINE_NAME.get(ek, ek.upper())
+            if m.get("stage"):
+                it["stage"] = str(m["stage"])
+            it["heartbeat_at"] = str(m.get("heartbeat_at") or "")
+            it["alive"] = fresh
+            sdt = _parse_dt(m.get("started_at"))
+            if sdt:
+                it["started_at"] = str(m.get("started_at"))
+                it["started_ts"] = sdt.timestamp()
+            it["source"].append("运行台账")
+
+    # 汇总成人话
+    out = []
+    for it in items.values():
+        age = max(0, now.timestamp() - it["started_ts"]) if it["started_ts"] else 0
+        it["elapsed_sec"] = int(age)
+        it["elapsed_text"] = _elapsed_text(age) if age else "刚开始"
+        if it["alive"]:
+            it["health"] = "running"
+            it["health_text"] = "正常运行"
+        elif it["has_marker"]:
+            it["health"] = "stalled"
+            it["health_text"] = f"超过 {RUN_STALE_SEC} 秒没动静，可能卡住了"
+        elif it["status"] == "analyzing" or age < RUN_START_GRACE:
+            it["health"] = "starting"
+            it["health_text"] = "刚派发，正在启动"
+        else:
+            it["health"] = "stalled"
+            it["health_text"] = "没查到运行程序，可能已中断"
+        it["source_text"] = "、".join(it["source"]) or "未知"
+        out.append(it)
+    # 卡住的排最前面，其余按开始时间倒序
+    out.sort(key=lambda x: (0 if x["health"] == "stalled" else 1,
+                            -x["started_ts"]))
+    summary = {"total": len(out), "codex": 0, "dsh": 0, "workbuddy": 0,
+               "unknown": 0, "stalled": 0}
+    for it in out:
+        k = it["engine_key"] if it["engine_key"] in ("codex", "dsh", "workbuddy") else "unknown"
+        summary[k] += 1
+        if it["health"] == "stalled":
+            summary["stalled"] += 1
+    return {"ok": True, "checked_at": now.strftime("%Y-%m-%d %H:%M:%S"),
+            "items": out, "summary": summary,
+            "last_finished_at": last_finished, "stale_sec": RUN_STALE_SEC}
+
+
+# 2026-11-09 老黄：「我是产品经理，产出物更多是文档，不是代码」。
+# 批阅页原来把产出目录里 40 个文件（含 .mjs/.json/.png/测试日志）全平铺成「验收文档」，
+# 老黄根本不知道该读哪份。这里按「人读文档 / 备查文档 / 技术附件」三档分类，
+# 前端只把人读文档摊开、技术附件默认折叠，并直接给出「唯一必读的那一份」。
+_TECH_EXT = (".js", ".mjs", ".cjs", ".ts", ".css", ".html", ".htm", ".json",
+             ".tap", ".py", ".cmd", ".bat", ".ps1", ".log", ".png", ".jpg",
+             ".jpeg", ".gif", ".lock", ".yml", ".yaml", ".xml", ".sh")
+_TECH_DIR = ("工作台参考版", "技术附件", "src", "test", "tests", "tools",
+             "node_modules", "配置草案", "scripts", "agents", "lib", "data",
+             "offline", "samples", "bin", "dist")
+_TECH_NAME = ("test", "check", "audit", "manifest", "results", "package",
+              "instance.lock", "执行日志")
+# 代码子目录里的 README/AGENTS 是给工程师看的，别把它挑成「唯一必读」
+_TECH_README = ("readme.md", "agents.md", "current_progress.md")
+_DOC_DIR = ("报告", "调研工具", "证据", "交付", "docs")
+_MUST_HINT = ("★先看我", "先看我", "一页纸", "导读", "00_决策摘要", "决策摘要",
+              "验收总表", "交付验收", "验收导读", "交付物", "结论", "总结")
+
+
+def _output_bucket(rel, ext):
+    """read=给人看的文档；ref=备查文档；tech=代码/证据/配置，产品经理不用看。"""
+    low = rel.lower()
+    parts = rel.split("/")
+    top = parts[0] if len(parts) > 1 else ""
+    if ext in _TECH_EXT or any(k in low for k in _TECH_NAME):
+        return "tech"
+    if top in _TECH_DIR:
+        return "tech"
+    if len(parts) > 1 and parts[-1].lower() in _TECH_README and top not in _DOC_DIR:
+        return "tech"
+    if top in ("证据", "evidence") and ext == ".md":
+        return "ref"
+    if rel in ("CURRENT_PROGRESS.md", "README.md"):
+        return "ref"
+    if ext in (".md", ".txt", ".csv", ".docx", ".pdf"):
+        return "read"
+    return "tech"
+
+
+def _pick_must_read(names):
+    """挑出「唯一必读」那份。关键词只比文件名，别让「验收/」这种目录名抢走主交付文档。"""
+    for key in _MUST_HINT:
+        for n in names:
+            if key.lower() in n.rsplit("/", 1)[-1].lower():
+                return n
+    # 老交付包习惯把正文放「交付/」，取篇幅最长的那份当主文档
+    deliver = [n for n in names if n.startswith("交付/") and n.lower().endswith(".md")]
+    if deliver:
+        return sorted(deliver, key=len, reverse=True)[0]
+    for pre in ("报告/", "docs/", "调研工具/"):
+        c = [n for n in names if n.startswith(pre)]
+        if c:
+            return c[0]
+    return names[0] if names else ""
+
+
+def read_req_output(rid):
+    """读流水线需求的产出文件内容（文本类直接返回，供工作台批阅页展示）。
+
+    2026-11-08 老黄：交付文档要给「HTML 审阅版」超链接点开看 →
+    ① 递归列出子目录（交付/、研究/、验收/），name 用 / 相对路径；
+    ② 文本类带 content 供卡片内联速览，.html 标 preview 由前端给预览链接。
+    ③ 跳过 node_modules/.git 等垃圾目录、清单封顶 50 条（真单子动辄 2 万文件会把卡撑爆）。
+    2026-11-09：每条附 bucket 分档 + guide（唯一必读 / 各档数量），前端据此分层展示。
+    """
+    da = _pipeline()
+    s = da._load(rid)
+    out_dir = s.get("output_dir") or ""
+    files = []
+    truncated = False
+    if out_dir and os.path.isdir(out_dir):
+        for root, dirs, names in os.walk(out_dir):
+            dirs[:] = [d for d in dirs
+                       if not d.startswith("_") and d not in da.OUTPUT_JUNK_DIRS]
+            for f in sorted(names):
+                if f.startswith("_"):
+                    continue
+                if len(files) >= 50:
+                    truncated = True
+                    break
+                p = os.path.join(root, f)
+                rel = os.path.relpath(p, out_dir).replace("\\", "/")
+                ext = os.path.splitext(f)[1].lower()
+                item = {"name": rel, "path": p,
+                        "bucket": _output_bucket(rel, ext),
+                        "preview": ext in (".md", ".txt", ".csv", ".json", ".html", ".htm")}
+                if ext in (".md", ".txt", ".csv", ".json"):
+                    try:
+                        item["content"] = open(p, encoding="utf-8", errors="replace").read()[:20000]
+                    except Exception as e:
+                        item["content"] = f"（读取失败：{e}）"
+                elif ext in (".html", ".htm"):
+                    item["content"] = None  # 交付页本身就是 HTML，预览走 raw 直出
+                else:
+                    item["content"] = None  # 二进制，只给路径
+                files.append(item)
+            if truncated:
+                break
+    # 人读文档按「必读优先」排：先看我 > 00_ > 数字序号 > 其它
+    def _rank(x):
+        n = x["name"].lower()
+        b = n.rsplit("/", 1)[-1]          # 只用文件名判优先级，目录名不算
+        if "★先看我" in b or "先看我" in b or "一页纸" in b or "导读" in b:
+            return (0, n)
+        if "00_" in b or "决策摘要" in b or "验收总表" in b:
+            return (1, n)
+        if "交付验收" in b or "验收总表" in b:
+            return (2, n)
+        if n.startswith("报告/") or n.startswith("调研工具/") or n.startswith("docs/") or n.startswith("交付/"):
+            return (3, n)
+        if "交付物" in b or "结论" in b or "总结" in b or "验收" in b:
+            return (4, n)
+        return (5, n)
+    read_files = sorted([x for x in files if x["bucket"] == "read"], key=_rank)
+    ref_files = sorted([x for x in files if x["bucket"] == "ref"], key=lambda x: x["name"])
+    tech_files = sorted([x for x in files if x["bucket"] == "tech"], key=lambda x: x["name"])
+    guide = {
+        "total": len(files),
+        "read": len(read_files),
+        "ref": len(ref_files),
+        "tech": len(tech_files),
+        "must_read": _pick_must_read([x["name"] for x in read_files]),
+    }
+    return {"ok": True, "id": rid, "status": s.get("status"),
+            "files": read_files + ref_files + tech_files,
+            "guide": guide, "truncated": truncated}
+
+
+def read_req_file(rid, fname):
+    """读单个产出文件全文（HTML 审阅版预览用，不截断）。
+
+    2026-11-08 老黄：交付文档的审阅版统一 HTML，点链接新页打开；
+    确定不用改后再转 Word / 飞书文档等格式。fname 支持子目录相对路径，防路径穿越。
+    """
+    da = _pipeline()
+    s = da._load(rid)
+    out_dir = s.get("output_dir") or ""
+    if not out_dir or not os.path.isdir(out_dir):
+        raise ValueError("这条需求没有产出目录")
+    base = os.path.normpath(out_dir)
+    p = os.path.normpath(os.path.join(out_dir, str(fname).replace("/", os.sep)))
+    if not p.lower().startswith(base.lower() + os.sep):
+        raise ValueError("文件路径不合法")
+    if not os.path.isfile(p):
+        raise ValueError("文件不存在：" + str(fname))
+    ext = os.path.splitext(p)[1].lower()
+    if ext not in (".md", ".txt", ".csv", ".json", ".html", ".htm", ".ps1", ".py", ".js", ".css"):
+        raise ValueError("暂不支持预览该类型文件")
+    try:
+        content = open(p, encoding="utf-8", errors="replace").read()
+    except Exception as e:
+        raise ValueError(f"读取失败：{e}")
+    return {"ok": True, "id": rid, "name": str(fname), "ext": ext, "content": content}
+
+
+def read_req_material(rid):
+    """读需求的逐条原文全文 + 素材速览（追问卡上「展开原文」用）。
+
+    2026-11-07 老黄：回答追问前要先看到 AI 从原件里读到了什么，
+    好快速回忆这条对应哪段内容、判断这问合不合理。全文按需加载，
+    不塞进 pending_review.json，以免台账膨胀。
+    """
+    da = _pipeline()
+    s = da._load(rid)
+    b = s.get("material_brief") or da.material_brief.brief_for_session(s)
+    return {"ok": True, "id": rid, "status": s.get("status"),
+            "source_file": s.get("source_file", ""),
+            "material": s.get("material", ""),
+            "brief": b, "material_gap": s.get("material_gap") or ""}
+
+
+def _pipeline():
+    """懒加载需求流水线模块（REQ- 条目审核走流水线，2026-11-06 起）"""
+    import sys
+    if PIPELINE_DIR not in sys.path:
+        sys.path.insert(0, PIPELINE_DIR)
+    import demand_agent
+    return demand_agent
+
+
+def _regen_worker(rid):
+    """workbuddy 补出稿：0 产出的批阅卡重新出稿并刷新台账（后台线程跑）"""
+    # 它不改会话状态（避免失败时把单子卡死在 executing），所以在「执行中」
+    # 页卡上靠运行台账的牌子证明自己还活着，跟独立 worker 一套机制。
+    stop, da = threading.Event(), None
+    try:
+        da = _pipeline()
+        da.run_marker_start(rid, executor="workbuddy", mode="regen",
+                            stage="正在补出稿（内置 AI）")
+        threading.Thread(target=da.run_marker_heartbeat, args=(rid, stop),
+                         daemon=True).start()
+    except Exception:
+        pass
+    try:
+        if da is None:
+            da = _pipeline()
+        s = da._load(rid)
+        s["workbuddy_fallback"] = True
+        s["exec_failed"] = False
+        da.run_workbuddy_exec(s)
+        da._save(s)
+        out_dir = s.get("output_dir") or ""
+        names = da._output_names(out_dir) if out_dir else []
+        da._sync_workbench(s, "approval", names)
+    except Exception as e:
+        try:
+            _pipeline().watcher.log(f"{rid} workbuddy 补出稿失败：{e}")
+        except Exception:
+            pass
+    finally:
+        stop.set()
+        try:
+            (da or _pipeline()).run_marker_finish(rid)
+        except Exception:
+            pass
+
+
+def handle_answer(req):
+    """工作台回答追问（2026-11-07 老黄：追问也上工作台，别在群里断句误发）。
+
+    只负责校验 + 落答案，然后拉独立分析进程，页面立即拿回响应不等模型。
+    2026-11-07 老黄纠正：追问卡上要选「这份素材怎么处理」，类型由他判定，
+    AI 不替他猜；extract=继续分析，minutes/summary=直接出整理稿，
+    archive=归档不做，other=按自由文本继续分析。
+    """
+    rid = (req.get("id") or "").strip()
+    text = (req.get("answer") or "").strip()
+    route = (req.get("route") or "").strip()
+    # 17:37 老黄第 7 条：回答里可以直接贴图片 / 上传文件，随回答一起入库
+    attachments = req.get("attachments") or []
+    if not isinstance(attachments, list):
+        raise ValueError("附件格式不对")
+    if len(attachments) > 8:
+        raise ValueError("一次最多带 8 个附件，请分批发或走飞书群")
+    if not rid.startswith("REQ-"):
+        raise ValueError("需求编号不对")
+    da = _pipeline()
+    if route and route not in da.material_brief.ROUTE_LABELS:
+        raise ValueError("处理类型不对，请刷新工作台重试")
+    if not text and not route and not attachments:
+        raise ValueError("回答内容不能为空，或点「取消」返回")
+    if not text:
+        text = f"判定：{da.material_brief.ROUTE_LABELS.get(route, '继续分析')}"
+    s = da._load(rid)
+    st = s.get("status")
+    if st not in ("asking", "analyzing"):
+        raise ValueError(f"该需求当前是「{st}」，已不在追问环节，请刷新工作台")
+    out = da.apply_answer(rid, text, source="workbench", background=True,
+                          route=route, attachments=attachments)
+    return {"ok": True, "id": rid, "status": out.get("status"), "route": route,
+            "attachments": len(attachments)}
+
+
+def handle_req_title(req):
+    """追问卡上就地改标题（老黄 17:37：一条录音生成就立刻改标题，加深记忆）。
+
+    只改标题，不动状态、不重跑模型、不重新生成卡片。
+    """
+    rid = (req.get("id") or "").strip()
+    title = (req.get("title") or "").strip()[:60]
+    if not rid.startswith("REQ-") or not title:
+        raise ValueError("编号或标题不对")
+    da = _pipeline()
+    s = da._load(rid)
+    s["title"] = title
+    s["title_edited_by"] = "老黄"
+    s["title_edited_at"] = now_str()
+    da._save(s)
+    data = load_pending()
+    for x in data["items"]:
+        if x.get("id") == rid:
+            x["title"] = title
+            if isinstance(x.get("draft"), dict):
+                x["draft"]["title"] = title
+    save_pending(data)
+    return {"ok": True, "id": rid, "title": title}
+
+
+def handle_verify(req):
+    """批阅中「核实一个细节」：只问答、不改状态、卡继续留在④待阅队列。
+
+    2026-11-09 老黄：写文章的产出想先跟 AI 核实细节，不是归档也不是重做。
+    核心逻辑在 demand_agent.verify_detail（工作台 / 飞书 / Claw 共用），
+    这里只做入口校验，绝不碰 status / review / redo 字段。
+    """
+    rid = (req.get("id") or "").strip()
+    q = (req.get("question") or "").strip()
+    if not rid.startswith("REQ-"):
+        raise ValueError("只能核实流水线需求的产出")
+    item = next((x for x in load_pending().get("items", [])
+                 if x.get("id") == rid and x.get("kind") == "approval"
+                 and x.get("status") == "pending"), None)
+    if item is None:
+        raise ValueError("这条产出不在待阅队列里，没法核实")
+    rec = _pipeline().verify_detail(rid, q, source="workbench")
+    # 身份一起回给页面（2026-11-09 老黄问「这里回答我的到底是哪个 AI」）：
+    # 写产出的执行器 ≠ 回答核实的助手，别让他在不知情的情况下以为在问作者。
+    return {"ok": True, "q": rec["q"], "answer": rec["a"], "at": rec["at"],
+            "answer_who": rec.get("answer_who", ""),
+            "executor_label": rec.get("executor_label", ""),
+            "same_ai": bool(rec.get("same_ai")),
+            # 答复要当场弹给老黄看（2026-11-09 15:36：只写进卡片他找不到），
+            # 连「依据哪几份文档」一起回，让他能判断这话可信不可信。
+            "files": rec.get("files") or []}
+
+
+def handle_review(req):
+    """通过 / 驳回一条待审草稿"""
+    rid = req.get("id")
+    action = req.get("action")
+    payload = req.get("payload") or {}
+
+    # ---- 流水线条目（REQ- 编号）：直接驱动需求 agent 状态机 ----
+    if rid and rid.startswith("REQ-"):
+        da = _pipeline()
+        s = da._load(rid)
+        kind = (req.get("kind") or next(
+            (x.get("kind") for x in load_pending().get("items", [])
+             if x.get("id") == rid), "")) or "req_review"
+        if s.get("status") not in ("ready", "待批阅"):
+            raise ValueError(f"该需求当前状态是「{s.get('status')}」，不能审核")
+        if kind == "approval":
+            # 产出批阅：approve=批阅可以；reject=批阅意见重做
+            if action == "approve":
+                da.apply_feedback(rid, "", final_ok=True)
+                result = "approved"
+                note = "批阅通过"
+            else:
+                da.apply_feedback(rid, (payload.get("reason") or "").strip() or "工作台批阅：需重做")
+                # 2026-11-09 老黄：点「重做」后这条记录应从待阅队列消失。
+                # 旧代码特意把 status 留在 pending，卡就一直挂在第④页；
+                # 重做完成后 self_review 会重新推一张「新产出」卡，不会丢结果。
+                result = "redoing"
+                note = "批阅意见已转 agent 重做"
+        else:
+            # 需求稿评审：approve 带分工 + 老黄补充信息；reject=驳回
+            if action == "approve":
+                assign = (payload.get("assign") or "").strip()
+                extra = (payload.get("note") or "").strip()
+                da.apply_review(rid, "通过", assignment=assign or None, note=extra)
+            else:
+                assign, extra = "", ""
+                da.apply_review(rid, "驳回", note=(payload.get("reason") or "").strip())
+            result = "approved" if action == "approve" else "rejected"
+            note = ((f"分工：{assign}" + (f"；补充：{extra}" if extra else "")) if action == "approve"
+                    else (payload.get("reason") or "驳回"))
+        # 同步工作台条目状态：重做中标 redoing（退出待阅队列），完成后由流水线推新卡
+        data = load_pending()
+        for x in data["items"]:
+            # agent 层可能已经先把卡标成 redoing，这里仍要补写带用户意见的评审记录
+            if x.get("id") == rid and x.get("status") in ("pending", "redoing"):
+                x["status"] = result
+                if result == "redoing":
+                    x["redo_started_at"] = now_str()
+                x["review"] = {"action": action, "at": now_str(),
+                               "reason": payload.get("reason", "") if action == "reject" else "",
+                               "note": note}
+        save_pending(data)
+        return {"ok": True, "status": result}
+
+    data = load_pending()
+    item = next((x for x in data["items"] if x.get("id") == rid), None)
+    if item is None:
+        raise ValueError("找不到该待审条目")
+    if item.get("status") != "pending":
+        raise ValueError("该条目已处理过")
+
+    if action == "approve":
+        draft = item.setdefault("draft", {})
+        for key in ("title", "project", "iu", "due", "requirement"):
+            if key in payload:
+                draft[key] = payload[key]
+        # 审核补充：回答「待确认问题」的答案/备注，随任务登记 + 写进分析报告
+        note = (payload.get("note") or "").strip()
+        ok, msg = register_from_draft(draft, note)
+        if not ok:
+            raise RuntimeError(f"登记失败：{msg}")
+        item["status"] = "approved"
+        item["review"] = {"action": "approve", "at": now_str(), "reason": "",
+                          "note": note, "result": msg}
+        notes = finalize_approved(item)
+        item["review"]["finalize"] = notes
+    elif action == "reject":
+        item["status"] = "rejected"
+        item["review"] = {
+            "action": "reject",
+            "at": now_str(),
+            "reason": (payload.get("reason") or "").strip() or "未填原因",
+        }
+        item["review"]["finalize"] = finalize_rejected(item)
+    else:
+        raise ValueError("未知操作")
+
+    save_pending(data)
+    return {"ok": True, "status": item["status"]}
+
+
+class Handler(SimpleHTTPRequestHandler):
+    server_version = "WorkBench/2.0"
+
+    def _send_json(self, obj, code=200):
+        body = json.dumps(obj, ensure_ascii=False).encode("utf-8")
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def end_headers(self):
+        self.send_header("Cache-Control", "no-store, must-revalidate")
+        super().end_headers()
+
+    def do_GET(self):
+        p = urllib.parse.urlparse(self.path).path
+        if p == "/api/ping":
+            self._send_json({"ok": True, "app": APP_TAG, "port": self.server.server_address[1]})
+            return
+        if p == "/api/data":
+            self._send_json(load_data())
+            return
+        if p == "/api/pending":
+            self._send_json(load_pending())
+            return
+        if p == "/api/running":
+            # 2026-11-09 老黄：「看不到后台到底有多少任务正在执行中，是 Codex 还是 DSH」
+            try:
+                self._send_json(read_running())
+            except Exception as e:
+                self._send_json({"ok": False, "error": str(e),
+                                 "items": [], "summary": {}}, 500)
+            return
+        if p == "/api/req_output":
+            try:
+                q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+                rid = (q.get("id") or [""])[0]
+                self._send_json(read_req_output(rid))
+            except Exception as e:
+                self._send_json({"ok": False, "error": str(e)}, 400)
+            return
+        if p == "/api/req_file":
+            # 2026-11-08 老黄：文档交付物给 HTML 审阅版超链接。
+            # raw=1 时 .html 交付物直接以 text/html 直出（本身就是审阅版）；否则回 JSON 全文给 preview.html 渲染
+            try:
+                q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+                rid = (q.get("id") or [""])[0]
+                fname = (q.get("file") or [""])[0]
+                raw = (q.get("raw") or [""])[0] == "1"
+                j = read_req_file(rid, fname)
+                if raw and j["ext"] in (".html", ".htm"):
+                    data = j["content"].encode("utf-8")
+                    self.send_response(200)
+                    self.send_header("Content-Type", "text/html; charset=utf-8")
+                    self.send_header("Content-Length", str(len(data)))
+                    self.end_headers()
+                    self.wfile.write(data)
+                    return
+                self._send_json(j)
+            except Exception as e:
+                self._send_json({"ok": False, "error": str(e)}, 400)
+            return
+        if p == "/api/req_regen":
+            # 2026-11-08 老黄：待阅卡没产出文件时，一键用 workbuddy 内置模型补出稿。
+            # 模型出稿要几十秒，丢后台线程跑，前端靠轮询看到新产出。
+            try:
+                q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+                rid = (q.get("id") or [""])[0]
+                if not rid.startswith("REQ-"):
+                    raise ValueError("id 不合法")
+                threading.Thread(target=_regen_worker, args=(rid,),
+                                 daemon=True).start()
+                self._send_json({"ok": True, "started": True,
+                                 "msg": "已开始补出稿（workbuddy 内置模型），完成后这里刷新可见"})
+            except Exception as e:
+                self._send_json({"ok": False, "error": str(e)}, 400)
+            return
+        if p == "/api/req_material":
+            try:
+                q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+                rid = (q.get("id") or [""])[0]
+                if not rid.startswith("REQ-"):
+                    raise ValueError("需求编号不对")
+                self._send_json(read_req_material(rid))
+            except Exception as e:
+                self._send_json({"ok": False, "error": str(e)}, 400)
+            return
+        if p in ("/review", "/review.html"):
+            self.path = "/review.html"
+        if p in ("/", "/index.html"):
+            self.path = "/dashboard.html"
+        return super().do_GET()
+
+    def do_POST(self):
+        p = urllib.parse.urlparse(self.path).path
+        if p == "/api/save":
+            try:
+                n = int(self.headers.get("Content-Length", 0))
+                obj = json.loads(self.rfile.read(n).decode("utf-8"))
+                save_data(obj)
+                self._send_json({"ok": True})
+            except Exception as e:
+                self._send_json({"ok": False, "error": repr(e)}, 400)
+            return
+        if p == "/api/answer":
+            try:
+                n = int(self.headers.get("Content-Length", 0))
+                # 回答里可能带 base64 图片：上限 40MB，超限明确报错而不是打爆服务
+                if n <= 0 or n > 40 * 1024 * 1024:
+                    raise ValueError("附件太大（单次最多 40MB），请改发飞书群或微信 claw")
+                req = json.loads(self.rfile.read(n).decode("utf-8"))
+                self._send_json(handle_answer(req))
+            except Exception as e:
+                self._send_json({"ok": False, "error": str(e)}, 400)
+            return
+        if p == "/api/req_title":
+            try:
+                n = int(self.headers.get("Content-Length", 0))
+                if n <= 0 or n > 8192:
+                    raise ValueError("请求不合法")
+                req = json.loads(self.rfile.read(n).decode("utf-8"))
+                self._send_json(handle_req_title(req))
+            except Exception as e:
+                self._send_json({"ok": False, "error": str(e)}, 400)
+            return
+        if p == "/api/review":
+            try:
+                n = int(self.headers.get("Content-Length", 0))
+                req = json.loads(self.rfile.read(n).decode("utf-8"))
+                self._send_json(handle_review(req))
+            except Exception as e:
+                self._send_json({"ok": False, "error": str(e)}, 400)
+            return
+        if p == "/api/verify":
+            # 模型答复可能要几十秒；服务是 ThreadingHTTPServer，不会挡住别的请求
+            try:
+                n = int(self.headers.get("Content-Length", 0))
+                if n <= 0 or n > 64 * 1024:
+                    raise ValueError("问题太长或不合法")
+                req = json.loads(self.rfile.read(n).decode("utf-8"))
+                self._send_json(handle_verify(req))
+            except Exception as e:
+                self._send_json({"ok": False, "error": str(e)}, 400)
+            return
+        self.send_response(404)
+        self.end_headers()
+
+    def log_message(self, fmt, *args):
+        msg = fmt % args
+        if "POST" in msg or " 40" in msg or " 50" in msg:
+            print("[http]", msg, flush=True)
+
+
+def is_our_server(port):
+    """端口上跑的是不是本工作台（而不是别的程序）"""
+    try:
+        req = urllib.request.Request(
+            f"http://{HOST}:{port}/api/ping",
+            headers={"Cache-Control": "no-cache"},
+        )
+        with urllib.request.urlopen(req, timeout=1.2) as r:
+            d = json.loads(r.read().decode("utf-8"))
+        return d.get("app") == APP_TAG
+    except Exception:
+        return False
+
+
+def write_port(port):
+    try:
+        with open(PORT_FILE, "w", encoding="utf-8") as f:
+            f.write(str(port))
+    except Exception:
+        pass
+
+
+def open_url(url, port, no_browser):
+    """等服务真正可访问后再开浏览器（多重方式兜底，并打印结果便于排查）"""
+    if no_browser:
+        return
+
+    def _go():
+        for _ in range(80):
+            if is_our_server(port):
+                break
+            time.sleep(0.25)
+        else:
+            print("（等待服务就绪超时，未自动打开浏览器）", flush=True)
+            return
+        # 1) Windows start 命令：最原生，等价于双击 http 链接
+        try:
+            subprocess.run('start "" "' + url + '"', shell=True, timeout=10)
+            print("已请求浏览器打开看板（start 命令）。", flush=True)
+            return
+        except Exception as e:
+            print("start 命令打开失败：", repr(e), flush=True)
+        # 2) os.startfile
+        try:
+            os.startfile(url)  # type: ignore[attr-defined]
+            print("已请求浏览器打开看板（os.startfile）。", flush=True)
+            return
+        except Exception as e:
+            print("os.startfile 打开失败：", repr(e), flush=True)
+        # 3) webbrowser
+        try:
+            webbrowser.open(url)
+            print("已请求浏览器打开看板（webbrowser）。", flush=True)
+            return
+        except Exception as e:
+            print("webbrowser 打开失败：", repr(e), flush=True)
+        print("⚠️ 自动打开浏览器均失败，请手动复制以下地址到浏览器：", flush=True)
+        print("   " + url, flush=True)
+
+    threading.Thread(target=_go, daemon=True).start()
+
+
+def main():
+    global BIND_HOST
+    no_browser = "--no-browser" in sys.argv
+    if "--lan" in sys.argv:
+        BIND_HOST = "0.0.0.0"
+    os.chdir(BASE)
+
+    # 1) 已有本工作台实例在跑 -> 直接开浏览器，不重复起
+    for p in range(START_PORT, START_PORT + PORT_TRY):
+        if is_our_server(p):
+            url = f"http://{HOST}:{p}/dashboard.html"
+            print(f"看板已在运行：{url}", flush=True)
+            print("（无需重复启动；如页面异常可关闭所有 python 窗口后重试）", flush=True)
+            write_port(p)
+            open_url(url, p, no_browser)
+            return
+
+    # 2) 找可用端口（跳过被其他程序占用的）
+    httpd = None
+    port = None
+    for p in range(START_PORT, START_PORT + PORT_TRY):
+        try:
+            httpd = ThreadingHTTPServer((BIND_HOST, p), Handler)
+            port = p
+            break
+        except OSError:
+            continue
+    if httpd is None:
+        print(f"错误：{START_PORT}~{START_PORT + PORT_TRY - 1} 端口均被占用，无法启动。", flush=True)
+        return
+
+    url = f"http://{HOST}:{port}/dashboard.html"
+    write_port(port)
+    print("=" * 46, flush=True)
+    print("  智能工作台看板已启动", flush=True)
+    print(f"  访问地址：{url}", flush=True)
+    if BIND_HOST == "0.0.0.0":
+        print(f"  手机待审页：http://{lan_ip()}:{port}/review", flush=True)
+    print("  保持此窗口开启（关闭即停止服务）。", flush=True)
+    print("=" * 46, flush=True)
+    open_url(url, port, no_browser)
+    try:
+        httpd.serve_forever()
+    except KeyboardInterrupt:
+        print("\n已停止服务。", flush=True)
+
+
+if __name__ == "__main__":
+    main()

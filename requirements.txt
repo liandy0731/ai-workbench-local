@@ -1,0 +1,12 @@
+# 本机 Python 3.13 / Windows 11 实测识别到的第三方包
+# 标准库依赖（json / re / threading / http.server 等）无需安装
+
+requests                  # HTTP 调用模型与飞书接口
+lark-oapi                 # 飞书长连接，仅 feishu_link.py 用
+PyMuPDF                   # 读 PDF 正文，import 名 pymupdf / fitz
+rapidocr-onnxruntime      # 图片 OCR，可选；若本机 import 名是 rapidocr，按实际包调整
+pywin32                   # Windows 弹窗提醒，import 名 win32com，仅 Windows 需要
+
+# 备注：
+# - OCR / PDF / 飞书 相关包都是可选功能，缺失不会导致工作台主流程启动失败
+# - 执行器 Codex / DSH 是外部 CLI 程序，不是 pip 包，路径见 docs/路径配置说明.md

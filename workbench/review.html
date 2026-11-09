@@ -1,0 +1,445 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>需求待审</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { max-width: 100%; overflow-x: hidden; margin: 0; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif;
+    background: #f5f6f8; color: #1f2328; font-size: 15px; line-height: 1.6;
+    word-break: break-word; overflow-wrap: anywhere;
+    padding: 12px 12px 48px;
+  }
+  .wrap { max-width: 760px; margin: 0 auto; }
+  header { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; margin: 4px 0 14px; }
+  h1 { font-size: 17px; font-weight: 600; margin: 0; }
+  .count { font-size: 13px; color: #6b7280; }
+  .tabs { display: flex; gap: 8px; margin-bottom: 14px; flex-wrap: wrap; }
+  .tab {
+    padding: 5px 12px; border-radius: 14px; font-size: 13px; cursor: pointer;
+    background: #fff; border: 1px solid #e3e5e8; color: #4b5563;
+  }
+  .tab.on { background: #1f2328; border-color: #1f2328; color: #fff; }
+  .card {
+    background: #fff; border: 1px solid #e3e5e8; border-radius: 12px;
+    padding: 14px; margin-bottom: 12px;
+  }
+  .meta { font-size: 12px; color: #6b7280; margin-bottom: 8px; display: flex; gap: 8px; flex-wrap: wrap; }
+  .pill { background: #f3f4f6; border-radius: 10px; padding: 1px 8px; }
+  label { display: block; font-size: 12px; color: #6b7280; margin: 10px 0 4px; }
+  input, select, textarea {
+    width: 100%; max-width: 100%; font: inherit; font-size: 14px;
+    padding: 8px 10px; border: 1px solid #dcdfe3; border-radius: 8px;
+    background: #fcfcfd; color: #1f2328;
+  }
+  textarea { resize: vertical; min-height: 64px; line-height: 1.55; }
+  .row { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(140px, 100%), 1fr)); gap: 0 10px; }
+  .qs { margin: 6px 0 0; padding-left: 18px; font-size: 13.5px; color: #374151; }
+  .qs li { margin: 2px 0; }
+  .ctx { margin-top: 10px; font-size: 12.5px; color: #6b7280; }
+  .ctx summary { cursor: pointer; color: #4b5563; }
+  .ctx div { margin-top: 6px; padding: 6px 8px; background: #f8f9fa; border-radius: 6px; }
+  .actions { display: flex; gap: 8px; margin-top: 14px; flex-wrap: wrap; }
+  button {
+    font: inherit; font-size: 14px; font-weight: 500; cursor: pointer;
+    border-radius: 8px; padding: 9px 18px; border: 1px solid transparent;
+  }
+  .ok { background: #0f6e56; color: #fff; }
+  .no { background: #fff; color: #a32d2d; border-color: #e8c4c4; }
+  .ok:disabled, .no:disabled { opacity: .5; cursor: default; }
+  .empty { text-align: center; color: #9ca3af; padding: 48px 0; font-size: 14px; }
+  .toast {
+    position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%);
+    background: #1f2328; color: #fff; padding: 9px 16px; border-radius: 8px;
+    font-size: 13px; opacity: 0; transition: opacity .2s; pointer-events: none; max-width: 90vw;
+  }
+  .toast.show { opacity: .95; }
+  .st-approved { color: #0f6e56; }
+  .st-rejected { color: #a32d2d; }
+  @media (max-width: 420px) { .actions button { flex: 1; text-align: center; } }
+.md-body{font-size:12.5px;line-height:1.7;max-height:420px;overflow:auto;word-break:break-word;overflow-wrap:anywhere;min-width:0;}
+.md-body h1{font-size:15px;margin:10px 0 6px;}.md-body h2{font-size:13.5px;margin:9px 0 5px;}.md-body h3{font-size:12.8px;margin:8px 0 4px;}
+.md-body h4,.md-body h5,.md-body h6{font-size:12.5px;margin:7px 0 4px;}
+.md-body p{margin:5px 0;}.md-body ul,.md-body ol{margin:5px 0;padding-left:20px;}.md-body li{margin:2px 0;}
+.md-body table{border-collapse:collapse;width:100%;table-layout:fixed;margin:8px 0;font-size:11.8px;}
+.md-body th,.md-body td{border:1px solid #ccc;padding:4px 7px;text-align:left;vertical-align:top;word-break:break-word;overflow-wrap:anywhere;}
+.md-body th{background:#eef2f8;font-weight:600;}
+.md-body code{background:#eef1f6;padding:1px 4px;border-radius:4px;}
+.md-body pre{white-space:pre-wrap;word-break:break-word;background:#f7f7f7;padding:8px;border-radius:6px;font-size:11.5px;}
+.md-body blockquote{border-left:3px solid #d0d7e2;margin:7px 0;padding:1px 0 1px 9px;color:#555;}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>需求待审</h1>
+    <span class="count" id="count"></span>
+  </header>
+  <div style="background:#e6f4ff;border:1px solid #91caff;border-radius:8px;padding:10px 14px;margin:10px 0;font-size:14px;line-height:1.6;">
+    ✅ 本页是<b>需求评审主入口</b>（2026-11-06 起）：流水线需求稿/产出会自动进队列，在这里通过/批阅直接驱动 AI 执行。
+    不在电脑前时，也可在飞书「需求管家」群回复「REQ编号 通过，让AI做」拉起评审，两边实时同步。
+    2026-11-06 前的旧条目已归档（备份：pending_review.json.bak-archive-20261106）。
+  </div>
+  <div class="tabs">
+    <div class="tab on" data-status="pending">待审</div>
+    <div class="tab" data-status="approved">已通过</div>
+    <div class="tab" data-status="rejected">已驳回</div>
+  </div>
+  <div id="list"></div>
+</div>
+<div class="toast" id="toast"></div>
+
+<script>
+let current = "pending";
+let items = [];
+
+/* 产出 .md 渲染（与 dashboard 同款小渲染器） */
+function mdEsc(s){return String(s==null?"":s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");}
+function mdFmt(t){
+  return t.replace(/\*\*([^*]+)\*\*/g,"<strong>$1</strong>")
+     .replace(/(^|[^*\w])\*([^*\n]+)\*/g,"$1<em>$2</em>")
+     .replace(/~~([^~]+)~~/g,"<del>$1</del>")
+     .replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g,(m,x,u)=>`<a href="${u}" target="_blank" rel="noopener">${x}</a>`);
+}
+function mdInline(s){
+  const parts=mdEsc(s).split("`");
+  let out="";
+  for(let k=0;k<parts.length;k++) out+=(k%2===0)?mdFmt(parts[k]):"<code>"+parts[k]+"</code>";
+  return out;
+}
+function mdRender(src){
+  const lines=String(src==null?"":src).replace(/\r\n?/g,"\n").split("\n");
+  const out=[]; let i=0;
+  const cells=l=>l.trim().replace(/^\|/,"").replace(/\|$/,"").split("|").map(c=>c.trim());
+  const isSep=l=>/^\s*\|?(\s*:?-+:?\s*\|)+\s*:?-+:?\s*\|?\s*$/.test(l);
+  const isBlock=l=>/^(#{1,6}\s|```|\s*\|)/.test(l)||/^\s*([-*+]\s|\d+[.、)]\s|>)/.test(l)||/^(-{3,}|\*{3,}|_{3,})\s*$/.test(l);
+  while(i<lines.length){
+    const l=lines[i];
+    if(/^```/.test(l)){
+      let j=i+1; const buf=[];
+      while(j<lines.length&&!/^```/.test(lines[j])){buf.push(lines[j]);j++;}
+      out.push("<pre><code>"+mdEsc(buf.join("\n"))+"</code></pre>"); i=j+1; continue;
+    }
+    let m=l.match(/^(#{1,6})\s+(.*)$/);
+    if(m){ out.push(`<h${m[1].length}>${mdInline(m[2])}</h${m[1].length}>`); i++; continue; }
+    if(/^(-{3,}|\*{3,}|_{3,})\s*$/.test(l)){ out.push("<hr>"); i++; continue; }
+    if(/^\s*\|/.test(l)&&i+1<lines.length&&isSep(lines[i+1])){
+      const head=cells(l); i+=2; const rows=[];
+      while(i<lines.length&&/^\s*\|/.test(lines[i])&&!isSep(lines[i])){ rows.push(cells(lines[i])); i++; }
+      out.push("<table><thead><tr>"+head.map(c=>`<th>${mdInline(c)}</th>`).join("")+"</tr></thead><tbody>"
+        +rows.map(r=>"<tr>"+head.map((_,k)=>`<td>${mdInline(r[k]||"")}</td>`).join("")+"</tr>").join("")
+        +"</tbody></table>");
+      continue;
+    }
+    if(/^\s*[-*+]\s+/.test(l)){
+      const items=[];
+      while(i<lines.length&&/^\s*[-*+]\s+/.test(lines[i])){ items.push(lines[i].replace(/^\s*[-*+]\s+/,"")); i++; }
+      out.push("<ul>"+items.map(x=>`<li>${mdInline(x)}</li>`).join("")+"</ul>"); continue;
+    }
+    if(/^\s*\d+[.、)]\s+/.test(l)){
+      const items=[];
+      while(i<lines.length&&/^\s*\d+[.、)]\s+/.test(lines[i])){ items.push(lines[i].replace(/^\s*\d+[.、)]\s+/,"")); i++; }
+      out.push("<ol>"+items.map(x=>`<li>${mdInline(x)}</li>`).join("")+"</ol>"); continue;
+    }
+    if(/^\s*>\s?/.test(l)){
+      const buf=[];
+      while(i<lines.length&&/^\s*>\s?/.test(lines[i])){ buf.push(lines[i].replace(/^\s*>\s?/,"")); i++; }
+      out.push("<blockquote>"+mdRender(buf.join("\n"))+"</blockquote>"); continue;
+    }
+    if(!l.trim()){ i++; continue; }
+    const buf=[l]; i++;
+    while(i<lines.length&&lines[i].trim()&&!isBlock(lines[i])){ buf.push(lines[i]); i++; }
+    out.push("<p>"+buf.map(mdInline).join("<br>")+"</p>");
+  }
+  return out.join("\n");
+}
+
+function toast(msg) {
+  const t = document.getElementById("toast");
+  t.textContent = msg;
+  t.classList.add("show");
+  setTimeout(() => t.classList.remove("show"), 1800);
+}
+
+function el(tag, attrs, text) {
+  const n = document.createElement(tag);
+  if (attrs) for (const k in attrs) n.setAttribute(k, attrs[k]);
+  if (text != null) n.textContent = text;
+  return n;
+}
+
+function field(labelText, node) {
+  const w = el("div");
+  w.appendChild(el("label", null, labelText));
+  w.appendChild(node);
+  return w;
+}
+
+function render() {
+  const list = document.getElementById("list");
+  list.innerHTML = "";
+  const shown = items.filter(i => i.status === current);
+  document.getElementById("count").textContent =
+    `待审 ${items.filter(i => i.status === "pending").length} 条`;
+  if (!shown.length) {
+    list.appendChild(el("div", { class: "empty" }, "暂无内容"));
+    return;
+  }
+  shown.forEach(item => list.appendChild(card(item)));
+}
+
+function card(item) {
+  if (item.id && item.id.startsWith("REQ-")) return reqCard(item);
+  const d = item.draft || {};
+  const c = el("div", { class: "card" });
+  const m = el("div", { class: "meta" });
+  m.appendChild(el("span", { class: "pill" }, item.status === "pending" ? "待审" : item.status === "approved" ? "已通过" : "已驳回"));
+  m.appendChild(el("span", null, item.created_at || ""));
+  m.appendChild(el("span", null, item.source_file || ""));
+  c.appendChild(m);
+
+  const title = el("input", { value: d.title || "" });
+  title.disabled = item.status !== "pending";
+  c.appendChild(field("标题", title));
+
+  const row = el("div", { class: "row" });
+  const proj = el("input", { value: d.project || "" });
+  proj.disabled = item.status !== "pending";
+  row.appendChild(field("项目", proj));
+  const iu = el("input", { value: d.iu || "" });
+  iu.disabled = item.status !== "pending";
+  row.appendChild(field("紧急度", iu));
+  const due = el("input", { value: d.due || "", placeholder: "YYYY-MM-DD 或留空" });
+  due.disabled = item.status !== "pending";
+  row.appendChild(field("截止", due));
+  c.appendChild(row);
+
+  const req = el("textarea", { rows: "3" });
+  req.value = d.requirement || "";
+  req.disabled = item.status !== "pending";
+  c.appendChild(field("超哥要干啥", req));
+
+  const qs = (d.questions || []).map(qText).filter(Boolean);
+  if (qs.length) {
+    c.appendChild(el("label", null, "需要确认的问题"));
+    const ul = el("ul", { class: "qs" });
+    qs.forEach(q => ul.appendChild(el("li", null, q)));
+    c.appendChild(ul);
+  }
+
+  // 审核补充：回答待确认问题/备注，通过时随任务登记（2026-11-05 老黄要求）
+  const note = el("textarea", { rows: "2", placeholder: "审核补充：回答上面待确认的问题、或备注（可留空）" });
+  note.disabled = item.status !== "pending";
+  c.appendChild(field("审核补充", note));
+
+  if (item.retrieved_context && item.retrieved_context.length) {
+    const dt = el("details", { class: "ctx" });
+    dt.appendChild(el("summary", null, `检索到的历史片段 ${item.retrieved_context.length} 条`));
+    item.retrieved_context.forEach(x => {
+      dt.appendChild(el("div", null, `${x.title || ""}：${x.snippet || ""}`));
+    });
+    c.appendChild(dt);
+  }
+
+  if (item.status === "pending") {
+    const actions = el("div", { class: "actions" });
+    const ok = el("button", { class: "ok" }, "通过并登记");
+    const no = el("button", { class: "no" }, "驳回");
+    ok.onclick = () => submit(item, "approve", {
+      title: title.value, project: proj.value, iu: iu.value,
+      due: due.value, requirement: req.value, note: note.value
+    }, ok);
+    no.onclick = () => {
+      const reason = prompt("驳回原因（会记为反例，用于优化判断规则）");
+      if (reason === null) return;
+      no.disabled = true;
+      submit(item, "reject", { reason: reason || "未填原因" }, no);
+    };
+    actions.appendChild(ok);
+    actions.appendChild(no);
+    c.appendChild(actions);
+  } else if (item.review && item.review.reason) {
+    const note = el("div", { class: "ctx" }, `驳回原因：${item.review.reason}`);
+    c.appendChild(note);
+  } else if (item.review && item.review.note) {
+    const sn = el("div", { class: "ctx" }, `审核补充：${item.review.note}`);
+    c.appendChild(sn);
+  }
+  return c;
+}
+
+// ---- 追问卡（2026-11-07）：旧评审页只读展示，回答统一回工作台首页 ----
+// 17:00 老黄截图：模型偶尔把问题返回成对象，展示层兜底成纯文本
+function qText(q){
+  if(typeof q==="string") return q;
+  if(q&&typeof q==="object"){
+    const keys=["问题","question","q","text","内容"];
+    for(let i=0;i<keys.length;i++){ if(typeof q[keys[i]]==="string"&&q[keys[i]].trim()) return q[keys[i]]; }
+    for(const k in q){ if(typeof q[k]==="string"&&q[k].trim()) return q[k]; }
+  }
+  return q==null?"":String(q);
+}
+function askCard(item) {
+  const c = el("div", { class: "card" });
+  const m = el("div", { class: "meta" });
+  m.appendChild(el("span", { class: "pill" }, "追问 · 等你补充"));
+  m.appendChild(el("span", null, item.created_at || ""));
+  m.appendChild(el("span", null, item.id));
+  c.appendChild(m);
+  c.appendChild(el("div", { style: "font-weight:600;margin:6px 0;" }, item.title || ""));
+  const qs = ((item.questions && item.questions.length ? item.questions : (item.draft || {}).questions) || []).map(qText).filter(Boolean);
+  qs.forEach((q, i) => c.appendChild(el("div", { class: "ctx", style: "white-space:pre-wrap;word-break:break-word;" }, (i + 1) + ". " + q)));
+  c.appendChild(el("div", { class: "ctx" }, "请回工作台首页的「待审队列」回答：写完点提交才会发出去，不会误发断句。此页只读。"));
+  return c;
+}
+
+// ---- 流水线条目（REQ- 编号）：需求稿评审 + 产出批阅 ----
+function reqCard(item) {
+  if (item.kind === "req_ask") return askCard(item);
+  const c = el("div", { class: "card" });
+  const m = el("div", { class: "meta" });
+  const isApproval = item.kind === "approval";
+  m.appendChild(el("span", { class: "pill" }, isApproval ? "产出待批阅" : "需求稿待评审"));
+  m.appendChild(el("span", null, item.created_at || ""));
+  m.appendChild(el("span", null, item.id));
+  c.appendChild(m);
+
+  c.appendChild(el("div", { style: "font-weight:600;margin:6px 0;" }, item.title || (item.draft || {}).title || ""));
+
+  if (isApproval) {
+    // 批阅卡片：展示产出文件内容
+    const box = el("div", { class: "ctx", id: "out_" + item.id }, "产出加载中…");
+    c.appendChild(box);
+    fetch("/api/req_output?id=" + encodeURIComponent(item.id))
+      .then(r => r.json())
+      .then(j => {
+        box.innerHTML = "";
+        if (!j.ok || !(j.files || []).length) { box.textContent = "（无产出文件）"; return; }
+        j.files.forEach(f => {
+          const dt = el("details");
+          const sm = el("summary", null, f.name + (f.content === null ? "（二进制文件，见路径）" : ""));
+          dt.appendChild(sm);
+          // 21:58 老黄：文档交付物审阅版统一 HTML 超链接（与工作台同款）
+          if (f.preview) {
+            const lnk = el("div", { style: "margin:3px 0 5px;" });
+            const a = el("a", { href: "/preview.html?id=" + encodeURIComponent(item.id) + "&file=" + encodeURIComponent(f.name), target: "_blank", rel: "noopener", style: "font-size:12px;font-weight:700;color:#2f6fed;" }, "📖 打开 HTML 审阅版");
+            lnk.appendChild(a);
+            dt.appendChild(lnk);
+          }
+          if (f.content !== null && /\.md$/i.test(f.name)) {
+            const div = el("div", { class: "md-body" });
+            div.innerHTML = mdRender(f.content);
+            dt.appendChild(div);
+          } else {
+            const pre = el("pre", { style: "white-space:pre-wrap;word-break:break-word;max-height:320px;overflow:auto;font-size:12px;background:#f7f7f7;padding:8px;border-radius:6px;" });
+            pre.textContent = f.content !== null ? f.content : "文件路径：" + f.path;
+            dt.appendChild(pre);
+          }
+          box.appendChild(dt);
+        });
+      })
+      .catch(e => { box.textContent = "产出加载失败：" + e.message; });
+  } else {
+    const req = el("div", { class: "ctx", style: "white-space:pre-wrap;word-break:break-word;" },
+                   (item.draft || {}).requirement || "");
+    c.appendChild(req);
+    const qs = ((item.draft || {}).questions || []).map(qText).filter(Boolean);
+    if (qs.length) {
+      c.appendChild(el("label", null, "待确认问题"));
+      const ul = el("ul", { class: "qs" });
+      qs.forEach(q => ul.appendChild(el("li", null, q)));
+      c.appendChild(ul);
+    }
+  }
+
+  if (item.status === "pending") {
+    const actions = el("div", { class: "actions" });
+    if (isApproval) {
+      const ok = el("button", { class: "ok" }, "批阅通过（归档）");
+      const redo = el("button", { class: "no" }, "批阅意见，重做");
+      ok.onclick = () => submit(item, "approve", {}, ok);
+      redo.onclick = () => {
+        const reason = prompt("批阅意见（会转给 AI 按意见重做）");
+        if (reason === null) return;
+        submit(item, "reject", { reason: reason || "需重做" }, redo);
+      };
+      actions.appendChild(ok);
+      actions.appendChild(redo);
+    } else {
+      const assign = el("select");
+      [["ai", "让 AI 做（codex）"], ["self", "我自己做"], ["dsh", "让 AI 做（dsh）"], ["workbuddy", "让 AI 做（workbuddy）"]].forEach(([v, t]) => {
+        const o = el("option", { value: v }, t);
+        assign.appendChild(o);
+      });
+      const colleague = el("input", { placeholder: "分给同事：填名字", style: "display:none;" });
+      assign.onchange = () => {
+        const isWho = assign.value === "colleague";
+        colleague.style.display = isWho ? "" : "none";
+      };
+      const o3 = el("option", { value: "colleague" }, "分给同事");
+      assign.appendChild(o3);
+      c.appendChild(field("分工", assign));
+      c.appendChild(field("同事名", colleague));
+      const ok = el("button", { class: "ok" }, "通过");
+      const no = el("button", { class: "no" }, "驳回");
+      ok.onclick = () => submit(item, "approve", {
+        assign: assign.value === "colleague" ? (colleague.value.trim() || "同事") : assign.value
+      }, ok);
+      no.onclick = () => {
+        const reason = prompt("驳回原因");
+        if (reason === null) return;
+        submit(item, "reject", { reason: reason || "未填原因" }, no);
+      };
+      actions.appendChild(ok);
+      actions.appendChild(no);
+    }
+    c.appendChild(actions);
+  } else if (item.review) {
+    const sn = el("div", { class: "ctx" },
+                  (item.review.note || item.review.reason || "") + "（" + (item.review.at || "") + "）");
+    c.appendChild(sn);
+  }
+  return c;
+}
+
+async function submit(item, action, payload, btn) {
+  btn.disabled = true;
+  try {
+    const r = await fetch("/api/review", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id: item.id, action, payload, kind: item.kind })
+    });
+    const j = await r.json();
+    if (!j.ok) throw new Error(j.error || "失败");
+    toast(action === "approve" ? "已通过" : "已处理");
+    await load();
+  } catch (e) {
+    btn.disabled = false;
+    toast("操作失败：" + e.message);
+  }
+}
+
+async function load() {
+  const r = await fetch("/api/pending");
+  const j = await r.json();
+  items = j.items || [];
+  render();
+}
+
+document.querySelectorAll(".tab").forEach(t => {
+  t.onclick = () => {
+    document.querySelectorAll(".tab").forEach(x => x.classList.remove("on"));
+    t.classList.add("on");
+    current = t.dataset.status;
+    render();
+  };
+});
+
+load();
+</script>
+</body>
+</html>

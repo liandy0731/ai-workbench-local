@@ -1,0 +1,11 @@
+{
+  "_说明": "复制本文件为同名 config.json 后填入自己的值；真实密钥与业务数据禁止提交到 git。",
+  "pipeline_dir": "<改成你的流水线目录>",
+  "ob_root": "<改成你的 Obsidian 目录>",
+  "weknora_url": "http://localhost:8080",
+  "weknora_apikey": "",
+  "kb_raw": "",
+  "kb_analysis": "",
+  "project_rules": [],
+  "enabled": false
+}

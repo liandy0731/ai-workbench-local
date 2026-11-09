@@ -1,0 +1,47 @@
+# ── 真实密钥与本机配置：禁止提交 ──
+config.json
+pipeline_config.json
+.env
+*_local.json
+
+# ── 业务数据：禁止提交 ──
+data.json
+projects.json
+tasks.json
+pending_review.json
+processed_hashes.json
+录音台账.json
+录音重发.jsonl
+素材归拢.jsonl
+last_group_chat_id.txt
+context.md
+morning_reminder_*.md
+CURRENT_PROGRESS.md
+需求会话/
+运行台账/
+inbox/
+_转写缓存/
+_分析槽位/
+分析版/
+录音投递/
+补充素材/
+超哥需求/
+.workbuddy/
+
+# ── 运行产物与备份：无版本价值 ──
+__pycache__/
+*.pyc
+*.log
+*.bak*
+_server_port.txt
+*.tmp
+*.png
+*.jpg
+*.jpeg
+*.m4a
+*.mp3
+*.aac
+*.wav
+*.xlsx
+*.docx
+*.pdf

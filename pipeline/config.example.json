@@ -1,0 +1,29 @@
+{
+  "api_url": "https://open.bigmodel.cn/api/paas/v4/chat/completions",
+  "api_key": "",
+  "model": "glm-5.3-flash",
+  "analysis_model": "glm-4-plus",
+  "bailian_api_key": "",
+  "feishu_webhook": "",
+  "feishu_app_id": "",
+  "feishu_app_secret": "",
+  "material_batch": {
+    "enabled": true,
+    "window_minutes": 20,
+    "max_span_minutes": 60,
+    "attach_hours": 12,
+    "max_batch_files": 12,
+    "topic_min_len": 3,
+    "_说明": "同一批素材自动归拢：相邻落盘20分钟内、有共享主题词或主文档+附件搭配才合并；仅时间接近不合并。挂靠窗口12小时；已开工的需求只归档不重跑。改完最多5分钟下一轮心跳生效。"
+  },
+  "audio_resend": {
+    "enabled": true,
+    "fuzzy_threshold": 0.85,
+    "skip_when_reviewed": true,
+    "reuse_transcript": true,
+    "keep_separate": true,
+    "max_per_tick": 2,
+    "_说明": "录音重发去重：已评审过的自动跳过，没评审过的照常加进来。判定依据落 录音台账.json 可追溯；reuse_transcript 让改了名的同一录音复用历史转写稿不重复计费；keep_separate 让一批重发录音各建各的需求，不被同批归拢并成一条；max_per_tick 限制每轮心跳真调转写的新录音份数，防止一次投十几份把飞书指令通道堵死。改完最多5分钟下一轮心跳生效。"
+  },
+  "_说明": "复制本文件为同名 config.json 后填入自己的值；真实密钥与业务数据禁止提交到 git。"
+}

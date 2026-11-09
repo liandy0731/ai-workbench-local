@@ -1,0 +1,385 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>智能工作台 · 看板重设计 v6 原型</title>
+<style>
+:root{
+  --primary:#6366F1; --primary-soft:#EEF0FC; --primary-soft2:#E1E4FA;
+  --bg:#F7F6F2; --card:#fff; --text:#1F2330; --muted:#6B7280; --muted2:#9CA3AF;
+  --border:#E6E8EF; --sidebar:#1F2228; --sidebar2:#2A2E38; --sidebar-text:#C7C9D9;
+  --green:#16A34A; --amber:#B7791F; --red:#E24B4A; --gray:#9AA0AA;
+  --radius:12px;
+}
+*{box-sizing:border-box;margin:0;padding:0;}
+html,body{max-width:100%;overflow-x:hidden;}
+body{font-family:-apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;background:var(--bg);color:var(--text);word-break:break-word;overflow-wrap:anywhere;-webkit-font-smoothing:antialiased;}
+.app{display:flex;min-height:100vh;}
+
+/* ---------- Sidebar ---------- */
+.sidebar{width:248px;flex:0 0 248px;background:var(--sidebar);color:var(--sidebar-text);display:flex;flex-direction:column;padding:20px 14px 16px;gap:6px;position:sticky;top:0;height:100vh;}
+.logo{display:flex;align-items:center;gap:10px;padding:0 4px 14px;color:#fff;font-size:17px;font-weight:700;}
+.logo .dot{width:22px;height:22px;border-radius:7px;background:linear-gradient(135deg,#6366F1,#8B5CF6);display:flex;align-items:center;justify-content:center;font-size:13px;}
+.nav{display:flex;flex-direction:column;gap:4px;}
+.nav .nav-item{display:flex;align-items:center;gap:10px;padding:9px 10px;border-radius:8px;font-size:13.5px;color:var(--sidebar-text);cursor:pointer;font-weight:500;transition:.15s;}
+.nav .nav-item:hover{background:var(--sidebar2);color:#fff;}
+.nav .nav-item.active{background:var(--primary);color:#fff;font-weight:600;}
+.nav .nav-item .ic{width:18px;text-align:center;opacity:.9;}
+.side-divider{height:1px;background:#2A2E38;margin:14px 4px;}
+.side-label{font-size:11px;font-weight:600;color:#6E7290;letter-spacing:.5px;padding:2px 8px;margin-top:4px;}
+.member{display:flex;align-items:center;gap:8px;padding:5px 6px;border-radius:8px;cursor:pointer;}
+.member:hover{background:var(--sidebar2);}
+.member .av{width:28px;height:28px;border-radius:14px;display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:600;color:#fff;flex:0 0 28px;}
+.member .nm{font-size:13px;color:#D7D9E6;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.side-spacer{flex:1;}
+.btn-add-member{display:flex;align-items:center;justify-content:center;gap:6px;padding:9px;border-radius:8px;background:#2A2E38;color:#A9ADD0;font-size:12.5px;cursor:pointer;}
+.btn-add-member:hover{background:#343845;color:#fff;}
+
+/* ---------- Main ---------- */
+.main{flex:1;min-width:0;display:flex;flex-direction:column;padding:20px 24px 36px;gap:18px;}
+.topbar{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;}
+.crumb{font-size:13px;color:var(--muted);}
+.crumb b{color:var(--text);}
+.top-right{display:flex;align-items:center;gap:10px;flex-wrap:wrap;}
+.search{display:flex;align-items:center;gap:6px;width:240px;max-width:48vw;height:36px;padding:0 12px;border-radius:9px;background:#fff;border:1px solid var(--border);}
+.search input{border:none;outline:none;flex:1;font-size:12.5px;color:var(--text);min-width:0;background:transparent;}
+.btn-primary{display:flex;align-items:center;gap:4px;height:36px;padding:0 14px;border-radius:9px;background:var(--primary);color:#fff;border:none;font-size:13px;font-weight:600;cursor:pointer;}
+.btn-primary:hover{filter:brightness(1.05);}
+
+/* Filter strip */
+.filter-strip{display:flex;align-items:center;gap:10px;flex-wrap:wrap;}
+.seg{display:flex;align-items:center;gap:2px;padding:4px;background:#fff;border:1px solid var(--border);border-radius:9px;}
+.seg button{border:none;background:transparent;padding:7px 14px;border-radius:7px;font-size:12.5px;color:var(--muted);cursor:pointer;}
+.seg button.on{background:var(--primary);color:#fff;font-weight:600;}
+.sel{display:flex;align-items:center;justify-content:space-between;gap:8px;height:36px;min-width:0;padding:0 10px 0 12px;border-radius:9px;background:#fff;border:1px solid var(--border);font-size:12.5px;color:var(--text);cursor:pointer;white-space:nowrap;}
+.sel.ow{background:var(--primary-soft);border-color:var(--primary);color:#37352F;font-weight:600;}
+.fs-spacer{flex:1;min-width:8px;}
+.view-toggle{display:flex;align-items:center;gap:6px;height:36px;padding:0 12px;border-radius:9px;background:#fff;border:1px solid var(--border);font-size:12.5px;cursor:pointer;}
+
+/* KPI */
+.kpi-row{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(210px,100%),1fr));gap:14px;}
+.kpi-row>*{min-width:0;}
+.kpi{background:var(--card);border:1px solid var(--border);border-radius:var(--radius);padding:16px 18px;display:flex;flex-direction:column;gap:6px;}
+.kpi .k-l{font-size:12.5px;color:var(--muted);}
+.kpi .k-v{font-size:30px;font-weight:700;color:var(--text);line-height:1.1;}
+.kpi .k-s{font-size:11.5px;color:var(--muted2);}
+
+/* Content row */
+.content-row{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);gap:16px;align-items:start;}
+.content-row>*{min-width:0;}
+.panel{background:var(--card);border:1px solid var(--border);border-radius:var(--radius);padding:18px;}
+.panel h3{font-size:15px;font-weight:700;margin-bottom:14px;}
+.load-row{display:flex;align-items:center;gap:10px;padding:7px 0;min-width:0;}
+.load-row .av{width:26px;height:26px;border-radius:13px;flex:0 0 26px;display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:600;color:#fff;}
+.load-row .nm{font-size:13px;font-weight:600;width:92px;flex:0 0 92px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.load-row .bar-bg{flex:1;height:8px;border-radius:4px;background:#EEEFF4;min-width:0;position:relative;overflow:hidden;}
+.load-row .bar-fill{height:8px;border-radius:4px;}
+.load-row .cnt{font-size:11.5px;color:var(--muted2);width:118px;flex:0 0 118px;text-align:right;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.load-row .cnt.over{color:var(--red);font-weight:600;}
+
+/* status dist */
+.sr{display:flex;align-items:center;gap:10px;padding:8px 0;min-width:0;}
+.sr .l{font-size:12.5px;width:54px;flex:0 0 54px;}
+.sr .bar-bg{width:170px;max-width:100%;height:8px;border-radius:4px;background:#EEEFF4;position:relative;overflow:hidden;}
+.sr .bar-fill{height:8px;border-radius:4px;}
+.sr .c{font-size:12.5px;font-weight:600;width:30px;flex:0 0 30px;text-align:right;}
+
+/* Grouped by person */
+.group{background:var(--card);border:1px solid var(--border);border-radius:var(--radius);padding:16px;margin-bottom:14px;}
+.g-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap;}
+.g-head .av{width:34px;height:34px;border-radius:17px;flex:0 0 34px;display:flex;align-items:center;justify-content:center;font-size:13px;font-weight:600;color:#fff;}
+.g-head .nm{font-size:15px;font-weight:700;}
+.g-head .role{font-size:12px;color:var(--muted2);}
+.g-head .sp{flex:1;min-width:8px;}
+.badge{font-size:11.5px;font-weight:600;padding:4px 10px;border-radius:20px;}
+.badge.doing{background:var(--primary-soft);color:#37352F;}
+.badge.todo{background:#EEF0F3;color:#37352F;}
+.badge.over{background:#FBEAEA;color:var(--red);}
+.cap-bg{width:120px;height:8px;border-radius:4px;background:#EEEFF4;position:relative;overflow:hidden;}
+.cap-fill{height:8px;border-radius:4px;}
+.task-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(240px,100%),1fr));gap:12px;margin-top:12px;}
+.task-grid>*{min-width:0;}
+.tcard{background:var(--card);border:1px solid var(--border);border-radius:10px;padding:12px 14px;display:flex;flex-direction:column;gap:8px;cursor:pointer;transition:.15s;}
+.tcard:hover{box-shadow:0 2px 10px rgba(0,0,0,.06);border-color:#d6d9e6;}
+.tcard .t-title{font-size:13.5px;font-weight:600;line-height:1.4;}
+.tcard .t-meta{display:flex;align-items:center;gap:8px;flex-wrap:wrap;}
+.st-pill{font-size:11px;padding:3px 8px;border-radius:10px;color:#fff;}
+.t-due{font-size:11.5px;color:var(--muted);}
+.t-due.warn{color:var(--amber);} .t-due.over{color:var(--red);font-weight:600;}
+
+/* demo banner */
+.demo-banner{background:#FFF8E8;border:1px solid #F3E2B8;color:#8a6d12;border-radius:10px;padding:10px 14px;font-size:12.5px;display:flex;gap:8px;align-items:flex-start;}
+
+/* Modal */
+.backdrop{position:fixed;inset:0;background:rgba(20,20,30,.5);display:none;align-items:center;justify-content:center;z-index:50;padding:20px;}
+.backdrop.open{display:flex;}
+.modal{width:560px;max-width:100%;background:#fff;border-radius:16px;padding:22px;display:flex;flex-direction:column;gap:14px;max-height:90vh;overflow:auto;}
+.modal h2{font-size:17px;font-weight:700;}
+.field{display:flex;flex-direction:column;gap:6px;}
+.field label{font-size:12px;color:var(--muted);}
+.field label.key{color:var(--primary);font-weight:600;}
+.input{display:flex;align-items:center;justify-content:space-between;height:38px;padding:0 12px;border-radius:8px;border:1px solid var(--border);background:#fff;font-size:13px;}
+.input.big{height:38px;}
+.input.key{background:var(--primary-soft);border-color:var(--primary);font-weight:600;}
+.input .caret{color:var(--muted2);}
+.input.key .caret{color:var(--primary);}
+.textarea{height:64px;border-radius:8px;border:1px solid var(--border);background:#F7F7FB;padding:10px 12px;font-size:13px;color:var(--text);}
+.ops{display:flex;justify-content:space-between;align-items:center;padding-top:6px;}
+.btn-ghost{height:38px;padding:0 16px;border-radius:8px;background:#fff;border:1px solid var(--border);color:var(--muted);font-size:13px;cursor:pointer;}
+.btn-save{height:38px;padding:0 16px;border-radius:8px;background:var(--primary);color:#fff;border:none;font-size:13px;font-weight:600;cursor:pointer;}
+.owner-chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:4px;}
+.chip{display:flex;align-items:center;gap:6px;padding:5px 10px;border-radius:18px;font-size:12px;border:1px solid var(--border);cursor:pointer;background:#fff;}
+.chip .av{width:20px;height:20px;border-radius:10px;display:flex;align-items:center;justify-content:center;font-size:10px;font-weight:600;color:#fff;}
+.chip.sel{border-color:var(--primary);background:var(--primary-soft);font-weight:600;}
+
+.view-title{font-size:20px;font-weight:700;}
+.view-sub{font-size:13px;color:var(--muted);margin-top:4px;}
+
+@media(max-width:860px){
+  .app{flex-direction:column;}
+  .sidebar{width:100%;flex:none;height:auto;position:relative;flex-direction:row;flex-wrap:wrap;align-items:center;gap:8px;}
+  .sidebar .nav{flex-direction:row;flex-wrap:wrap;}
+  .side-divider,.side-label,.side-spacer,.member,.btn-add-member{display:none;}
+  .content-row{grid-template-columns:1fr;}
+}
+</style>
+</head>
+<body>
+<div class="app">
+  <!-- Sidebar -->
+  <aside class="sidebar">
+    <div class="logo"><span class="dot">智</span>智能工作台</div>
+    <nav class="nav">
+      <div class="nav-item active" data-view="overview"><span class="ic">▦</span>概览</div>
+      <div class="nav-item" data-view="byproj"><span class="ic">▤</span>按项目</div>
+      <div class="nav-item" data-view="byperson"><span class="ic">◍</span>按人员</div>
+      <div class="nav-item" data-view="team"><span class="ic">⚇</span>团队</div>
+    </nav>
+    <div class="side-divider"></div>
+    <div class="side-label">团队成员</div>
+    <div class="member"><span class="av" style="background:#6366F1">黄</span><span class="nm">老黄（我）</span></div>
+    <div class="member"><span class="av" style="background:#16A34A">乔</span><span class="nm">乔志斌</span></div>
+    <div class="member"><span class="av" style="background:#F2662F">熊</span><span class="nm">熊敏</span></div>
+    <div class="member"><span class="av" style="background:#9B5CE6">可</span><span class="nm">可瑞</span></div>
+    <div class="member"><span class="av" style="background:#1877A6">谭</span><span class="nm">谭总</span></div>
+    <div class="side-spacer"></div>
+    <div class="btn-add-member">+ 新增成员</div>
+  </aside>
+
+  <!-- Main -->
+  <main class="main">
+    <div class="topbar">
+      <div class="crumb">工作台 / <b id="crumbNow">概览</b></div>
+      <div class="top-right">
+        <div class="search"><span style="color:#9CA3AF">🔍</span><input placeholder="搜索事项、项目、成员"></div>
+        <button class="btn-primary">+ 新增事项</button>
+      </div>
+    </div>
+
+    <div class="filter-strip">
+      <div class="seg">
+        <button class="on">全部</button>
+        <button>未完成</button>
+        <button>进行中</button>
+        <button>待处理</button>
+        <button>已完成</button>
+      </div>
+      <div class="sel">重要紧急：全部 <span class="caret">▾</span></div>
+      <div class="sel ow">负责人：全部 <span class="caret">▾</span></div>
+      <div class="sel">排序：创建时间 <span class="caret">▾</span></div>
+      <div class="fs-spacer"></div>
+      <div class="view-toggle">▦ 卡片</div>
+    </div>
+
+    <!-- Overview view -->
+    <section id="view-overview">
+      <div class="kpi-row">
+        <div class="kpi"><div class="k-l">任务总数</div><div class="k-v">54</div><div class="k-s">8 个项目</div></div>
+        <div class="kpi"><div class="k-l">进行中</div><div class="k-v">8</div><div class="k-s">含 3 项本周推进</div></div>
+        <div class="kpi"><div class="k-l">本周截止</div><div class="k-v" style="color:var(--amber)">5</div><div class="k-s">未来 7 天</div></div>
+        <div class="kpi"><div class="k-l">已逾期</div><div class="k-v" style="color:var(--red)">1</div><div class="k-s">需重点关注</div></div>
+      </div>
+
+      <div class="content-row" style="margin-top:16px">
+        <div class="panel">
+          <h3>人员负载概览</h3>
+          <div class="load-row"><span class="av" style="background:#6366F1">黄</span><span class="nm">老黄（我）</span><div class="bar-bg"><div class="bar-fill" style="width:64%;background:#6366F1"></div></div><span class="cnt">进行中3 · 待处理2</span></div>
+          <div class="load-row"><span class="av" style="background:#16A34A">乔</span><span class="nm">乔志斌</span><div class="bar-bg"><div class="bar-fill" style="width:42%;background:#16A34A"></div></div><span class="cnt">进行中2 · 待处理1</span></div>
+          <div class="load-row"><span class="av" style="background:#F2662F">熊</span><span class="nm">熊敏</span><div class="bar-bg"><div class="bar-fill" style="width:42%;background:#F2662F"></div></div><span class="cnt">进行中1 · 待处理2</span></div>
+          <div class="load-row"><span class="av" style="background:#9B5CE6">可</span><span class="nm">可瑞</span><div class="bar-bg"><div class="bar-fill" style="width:26%;background:#9B5CE6"></div></div><span class="cnt">进行中1 · 待处理1</span></div>
+          <div class="load-row"><span class="av" style="background:#1877A6">谭</span><span class="nm">谭总</span><div class="bar-bg"><div class="bar-fill" style="width:100%;background:#E24B4A"></div></div><span class="cnt over">进行中4 · 待处理3 · 逾期1</span></div>
+        </div>
+        <div class="panel">
+          <h3>状态分布</h3>
+          <div class="sr"><span class="l">进行中</span><div class="bar-bg"><div class="bar-fill" style="width:41%;background:#6366F1"></div></div><span class="c">8</span></div>
+          <div class="sr"><span class="l">待处理</span><div class="bar-bg"><div class="bar-fill" style="width:55%;background:#9AA0AA"></div></div><span class="c">11</span></div>
+          <div class="sr"><span class="l">已完成</span><div class="bar-bg"><div class="bar-fill" style="width:100%;background:#16A34A"></div></div><span class="c">22</span></div>
+          <div class="sr"><span class="l">已终止</span><div class="bar-bg"><div class="bar-fill" style="width:18%;background:#9AA0AA"></div></div><span class="c">4</span></div>
+        </div>
+      </div>
+
+      <div class="demo-banner" style="margin-top:16px">
+        <span>💡</span><span><b>说明：</b>当前 data.json 的任务还没有「负责人」字段，上面是按进度日志里的线索（如"乔志斌在搞""熊敏-""可瑞的内容""和谭总沟通"）做的<b>演示性分配</b>。真正落地时，只需给每条任务加一个 <code>owner</code> 字段（成员 id），左侧成员、负载看板、按人员视图就会自动生成真实数据。</span>
+      </div>
+    </section>
+
+    <!-- By person view -->
+    <section id="view-byperson" style="display:none">
+      <div class="view-title">按人员 · 任务分配</div>
+      <div class="view-sub">按负责人分组，一眼看清每个人的待办与负载；进度条变红表示已超载。</div>
+
+      <div class="group" style="margin-top:16px">
+        <div class="g-head">
+          <span class="av" style="background:#1877A6">谭</span>
+          <span class="nm">谭总</span><span class="role">商务负责人</span>
+          <span class="sp"></span>
+          <span class="badge doing">进行中 4</span><span class="badge todo">待处理 3</span><span class="badge over">逾期 1</span>
+          <div class="cap-bg"><div class="cap-fill" style="width:100%;background:#E24B4A"></div></div>
+        </div>
+        <div class="task-grid">
+          <div class="tcard" onclick="openModal('渠道合作合同')"><div class="t-title">渠道合作合同</div><div class="t-meta"><span class="st-pill" style="background:#6366F1">进行中</span><span class="t-due warn">本周</span></div></div>
+          <div class="tcard" onclick="openModal('分账体系去走合同')"><div class="t-title">分账体系去走合同</div><div class="t-meta"><span class="st-pill" style="background:#9AA0AA">待处理</span><span class="t-due">待定</span></div></div>
+          <div class="tcard" onclick="openModal('友泰华 ICT 生态库应答')"><div class="t-title">友泰华 ICT 生态库应答</div><div class="t-meta"><span class="st-pill" style="background:#E24B4A">进行中</span><span class="t-due over">已逾期 3 天</span></div></div>
+        </div>
+      </div>
+
+      <div class="group">
+        <div class="g-head">
+          <span class="av" style="background:#6366F1">黄</span>
+          <span class="nm">老黄（我）</span><span class="role">产品负责人</span>
+          <span class="sp"></span>
+          <span class="badge doing">进行中 3</span><span class="badge todo">待处理 2</span>
+          <div class="cap-bg"><div class="cap-fill" style="width:64%;background:#6366F1"></div></div>
+        </div>
+        <div class="task-grid">
+          <div class="tcard" onclick="openModal('算力卡权益平台营销案')"><div class="t-title">算力卡权益平台营销案</div><div class="t-meta"><span class="st-pill" style="background:#9AA0AA">待处理</span><span class="t-due warn">9-25 截止</span></div></div>
+          <div class="tcard" onclick="openModal('工信厅项目写方案')"><div class="t-title">工信厅项目写方案</div><div class="t-meta"><span class="st-pill" style="background:#9AA0AA">待处理</span><span class="t-due">10-31 截止</span></div></div>
+        </div>
+      </div>
+
+      <div class="group">
+        <div class="g-head">
+          <span class="av" style="background:#16A34A">乔</span>
+          <span class="nm">乔志斌</span><span class="role">技术</span>
+          <span class="sp"></span>
+          <span class="badge doing">进行中 2</span><span class="badge todo">待处理 1</span>
+          <div class="cap-bg"><div class="cap-fill" style="width:42%;background:#16A34A"></div></div>
+        </div>
+        <div class="task-grid">
+          <div class="tcard" onclick="openModal('测试GMP系统OCR识别已有批记录')"><div class="t-title">测试GMP系统OCR识别已有批记录</div><div class="t-meta"><span class="st-pill" style="background:#16A34A">已完成</span><span class="t-due">9-12</span></div></div>
+          <div class="tcard" onclick="openModal('6个agent设计')"><div class="t-title">6个agent设计</div><div class="t-meta"><span class="st-pill" style="background:#16A34A">已完成</span><span class="t-due">10-15</span></div></div>
+        </div>
+      </div>
+
+      <div class="group">
+        <div class="g-head">
+          <span class="av" style="background:#F2662F">熊</span>
+          <span class="nm">熊敏</span><span class="role">产品</span>
+          <span class="sp"></span>
+          <span class="badge doing">进行中 1</span><span class="badge todo">待处理 2</span>
+          <div class="cap-bg"><div class="cap-fill" style="width:42%;background:#F2662F"></div></div>
+        </div>
+        <div class="task-grid">
+          <div class="tcard" onclick="openModal('熊敏-WorkBuddy 积分对标')"><div class="t-title">WorkBuddy 积分对标</div><div class="t-meta"><span class="st-pill" style="background:#9AA0AA">待处理</span><span class="t-due">待启动</span></div></div>
+          <div class="tcard" onclick="openModal('熊敏-企业微信与WorkBuddy深度嵌入的研究')"><div class="t-title">企业微信与WorkBuddy深度嵌入研究</div><div class="t-meta"><span class="st-pill" style="background:#9AA0AA">待处理</span><span class="t-due">待研究</span></div></div>
+        </div>
+      </div>
+
+      <div class="group">
+        <div class="g-head">
+          <span class="av" style="background:#9B5CE6">可</span>
+          <span class="nm">可瑞</span><span class="role">内容</span>
+          <span class="sp"></span>
+          <span class="badge doing">进行中 1</span><span class="badge todo">待处理 1</span>
+          <div class="cap-bg"><div class="cap-fill" style="width:26%;background:#9B5CE6"></div></div>
+        </div>
+        <div class="task-grid">
+          <div class="tcard" onclick="openModal('可瑞的内容要审核')"><div class="t-title">可瑞的内容要审核</div><div class="t-meta"><span class="st-pill" style="background:#16A34A">已完成</span><span class="t-due">9-14</span></div></div>
+        </div>
+      </div>
+
+      <div class="group">
+        <div class="g-head">
+          <span class="av" style="background:#9AA0AA">?</span>
+          <span class="nm">未分配</span><span class="role">暂未指派</span>
+          <span class="sp"></span>
+          <span class="badge todo">待处理 12</span>
+          <div class="cap-bg"><div class="cap-fill" style="width:50%;background:#9AA0AA"></div></div>
+        </div>
+        <div class="task-grid">
+          <div class="tcard" onclick="openModal('GEO完整报价流程')"><div class="t-title">GEO完整报价流程</div><div class="t-meta"><span class="st-pill" style="background:#9AA0AA">待处理</span><span class="t-due">—</span></div></div>
+          <div class="tcard" onclick="openModal('Agent平台与积分结合玩法PPT')"><div class="t-title">Agent平台与积分结合玩法PPT</div><div class="t-meta"><span class="st-pill" style="background:#9AA0AA">待处理</span><span class="t-due">—</span></div></div>
+          <div class="tcard" onclick="openModal('会议场景做深做透')"><div class="t-title">会议场景做深做透</div><div class="t-meta"><span class="st-pill" style="background:#9AA0AA">待处理</span><span class="t-due">—</span></div></div>
+        </div>
+      </div>
+    </section>
+  </main>
+</div>
+
+<!-- Modal -->
+<div class="backdrop" id="backdrop" onclick="if(event.target===this)closeModal()">
+  <div class="modal">
+    <h2>编辑事项</h2>
+    <div class="field"><label>标题</label><div class="input big" id="m-title">算力卡权益平台营销案 <span class="caret">✎</span></div></div>
+    <div class="field"><label>所属项目</label><div class="input big">高校AI工作台 <span class="caret">▾</span></div></div>
+    <div class="field">
+      <label class="key">负责人（新增） · 指派给团队成员</label>
+      <div class="input big key" id="m-owner">老黄（我） <span class="caret">▾</span></div>
+      <div class="owner-chips" id="ownerChips">
+        <div class="chip sel" data-owner="老黄（我）"><span class="av" style="background:#6366F1">黄</span>老黄（我）</div>
+        <div class="chip" data-owner="乔志斌"><span class="av" style="background:#16A34A">乔</span>乔志斌</div>
+        <div class="chip" data-owner="熊敏"><span class="av" style="background:#F2662F">熊</span>熊敏</div>
+        <div class="chip" data-owner="可瑞"><span class="av" style="background:#9B5CE6">可</span>可瑞</div>
+        <div class="chip" data-owner="谭总"><span class="av" style="background:#1877A6">谭</span>谭总</div>
+        <div class="chip" data-owner="未分配"><span class="av" style="background:#9AA0AA">?</span>未分配</div>
+      </div>
+    </div>
+    <div class="field"><label>重要紧急</label><div class="input big">重要且紧急 <span class="caret">▾</span></div></div>
+    <div class="field"><label>状态</label><div class="input big">进行中 <span class="caret">▾</span></div></div>
+    <div class="field"><label>计划截止</label><div class="input big">2026-09-25</div></div>
+    <div class="field"><label>当前进度</label><textarea class="textarea">已搞定初稿，待法务复核合同条款</textarea></div>
+    <div class="ops">
+      <button class="btn-ghost" onclick="closeModal()">取消</button>
+      <button class="btn-save" onclick="closeModal()">保存</button>
+    </div>
+  </div>
+</div>
+
+<script>
+// 视图切换
+document.querySelectorAll('.nav-item').forEach(n=>{
+  n.onclick=()=>{
+    document.querySelectorAll('.nav-item').forEach(x=>x.classList.remove('active'));
+    n.classList.add('active');
+    const v=n.dataset.view;
+    const map={overview:'概览',byproj:'按项目',byperson:'按人员',team:'团队'};
+    document.getElementById('crumbNow').textContent=map[v];
+    document.getElementById('view-overview').style.display = (v==='overview')?'block':'none';
+    document.getElementById('view-byperson').style.display = (v==='byperson')?'block':'none';
+    if(v!=='overview'&&v!=='byperson'){
+      document.getElementById('view-overview').style.display='block'; // 仅原型，仅做概览/按人员两视图
+    }
+  };
+});
+// 状态分段
+document.querySelectorAll('.seg button').forEach(b=>{
+  b.onclick=()=>{document.querySelectorAll('.seg button').forEach(x=>x.classList.remove('on'));b.classList.add('on');};
+});
+// 负责人弹窗
+function openModal(title){
+  document.getElementById('m-title').firstChild.textContent=title+' ';
+  document.getElementById('backdrop').classList.add('open');
+}
+function closeModal(){document.getElementById('backdrop').classList.remove('open');}
+// 负责人选择 chips
+document.querySelectorAll('#ownerChips .chip').forEach(c=>{
+  c.onclick=()=>{
+    document.querySelectorAll('#ownerChips .chip').forEach(x=>x.classList.remove('sel'));
+    c.classList.add('sel');
+    document.getElementById('m-owner').firstChild.textContent=c.dataset.owner+' ';
+  };
+});
+</script>
+</body>
+</html>

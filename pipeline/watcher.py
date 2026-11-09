@@ -1,0 +1,1465 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""超哥需求流水线 · 心跳脚本
+
+扫描两个入口，发现新文件就：
+  1. 读取内容，结合 context.md 上下文调模型做需求分析（超哥到底要老黄干啥）
+  2. 分析报告写入 分析版\\
+  3. 识别出明确需求时推工作台待审队列
+  4. 需求摘要追加进 context.md（越用越懂上下文）
+  5. 原始文件移入 inbox\\已处理\\（助理通道移入 <项目>\\_原始\\_已归档\\）
+
+两个入口：
+  A. 本地 inbox\\ —— 老黄手动丢文件、手机 OB「待入库」同步进来的
+  B. 助理通道 D:\\WorkBuddy\\Claw\\inbox\\<项目>\\_原始\\ —— 只认这一层
+
+方案A·定死分工（2026-11-01 老黄确认）：
+  Claw 只负责把原始素材落进 _原始\\，分析权归 watcher 独占。
+  Claw 的分析产出（00_入口/02_拆解/05_分析/06_评估/排期图等）留在项目根目录，
+  不进 _原始\\，watcher 也永远不扫，杜绝「分析成果被当成新需求再分析一遍」。
+
+启动：双击同目录 启动心跳.bat（或 python watcher.py）
+日志：watcher.log
+"""
+
+import json
+import os
+import re
+import shutil
+import socket
+import subprocess
+import sys
+import threading
+import time
+import zipfile
+from datetime import datetime
+
+import requests
+
+# ===================== 配置 =====================
+BASE = os.path.dirname(os.path.abspath(__file__))
+INBOX = os.path.join(BASE, "inbox")
+DONE = os.path.join(INBOX, "已处理")
+OUT = os.path.join(BASE, "分析版")
+CONTEXT_MD = os.path.join(BASE, "context.md")
+LOG = os.path.join(BASE, "watcher.log")
+
+WORKBENCH = r"D:\WorkBuddy\个人工作台\workbench"
+ADD_TASK = os.path.join(WORKBENCH, "add_task.py")
+PUSH_PENDING = os.path.join(WORKBENCH, "push_pending.py")
+
+# Obsidian 镜像目录（老黄要求：原始素材 + 分析报告 + 台账全部进 OB）
+# 注意：OB 是单向镜像，在 OB 里手改不会回写本地，改内容请改本地那份
+OB_ROOT = r"D:\BaiduSyncdisk\ObsidianVaults\MyVault\项目\企业AI落地\超哥需求"
+OB_RAW = os.path.join(OB_ROOT, "原始素材")
+OB_REPORT = os.path.join(OB_ROOT, "分析报告")
+OB_LEDGER = os.path.join(OB_ROOT, "台账.md")
+# 录音转写原文专存（2026-11-05 老黄要求：所有录音转文本后的原文都在 OB 单独存一份）
+OB_TRANSCRIPT = os.path.join(OB_ROOT, "录音转写")
+# 手机端通道：手机 Obsidian 写到这里 → 百度同步回本机 → watcher 自动搬进 inbox
+OB_WAIT = os.path.join(OB_ROOT, "待入库")
+
+# 额外扫描目录：助理（Claw）产出的文件落在这里，也纳入流水线
+EXTRA_INBOXES = [r"D:\WorkBuddy\Claw\inbox"]
+
+# 录音投递通道（2026-11-05 新增）：桌面「录音投递.bat」打开的就是这个文件夹，
+# 手机/录音笔传上来的录音直接丢这里，心跳自动搬进 inbox 走转写分析
+RECORDER_INBOX = os.path.join(BASE, "录音投递")
+
+# ===== 方案A·定死分工（2026-11-01 老黄确认）=====
+# Claw 只负责把「原始素材」落进 <项目>\_原始\，分析权归 watcher 独占。
+# 项目其他目录（00_知识库入口、02_需求分析、06_需求评估、政策文件、附件、往来记录）
+# 一律不扫——助理的分析产出不会再被当成「超哥的新需求」二次分析。
+# 入库后的原始素材搬到 _原始\_已归档\（不删除，可回捞）。
+RAW_DIRNAME = "_原始"
+RAW_ARCHIVED = "_已归档"
+
+# 已处理内容指纹库：按内容 md5 去重，助理重组目录/重复导出都不会二次登记
+STATE = os.path.join(BASE, "processed_hashes.json")
+
+# 模型配置：优先读同目录 config.json（老黄自己填的 key，如 glm-5.3-flash）；
+# 留空则回退到电竞酒店项目 config.json 的 DeepSeek 官方 key（动态读取，那边充值即生效）。
+# 注：token.youtaihua.com 中转两把 key 均已欠费（insufficient_balance），2026-10-30 实测
+_API_CFG = os.path.join(BASE, "config.json")
+_FALLBACK_CFG = r"D:\WorkBuddy\电竞化酒店改造\config.json"
+_FALLBACK_URL = "https://api.deepseek.com/v1/chat/completions"
+_FALLBACK_MODEL = "deepseek-chat"
+
+
+def load_model_config():
+    """返回 (api_url, api_key, model, 来源说明)"""
+    try:
+        with open(_API_CFG, encoding="utf-8") as f:
+            cfg = json.load(f)
+        if cfg.get("api_key"):
+            return cfg["api_url"], cfg["api_key"], cfg["model"], "config.json（老黄自配）"
+    except Exception as e:
+        log(f"读取 {_API_CFG} 失败，回退备用 key：{e}")
+    try:
+        with open(_FALLBACK_CFG, encoding="utf-8") as f:
+            return _FALLBACK_URL, json.load(f)["llm_api_key"], _FALLBACK_MODEL, "电竞酒店 config.json（DeepSeek 官方）"
+    except Exception as e:
+        raise RuntimeError(f"备用 key 也读取失败（{_FALLBACK_CFG}）：{e}")
+
+CHECK_INTERVAL = 300  # 心跳间隔（秒），老黄定的 5 分钟，可改小
+SUPPORTED_EXT = (
+    ".txt", ".md", ".docx", ".doc", ".pdf", ".log",
+    ".jpg", ".jpeg", ".png", ".webp", ".bmp", ".tif", ".tiff",
+    # 音频/视频：走百炼 Paraformer 转写后进正常分析流程
+    ".mp3", ".m4a", ".wav", ".amr", ".3gp", ".aac",
+    ".flac", ".ogg", ".opus", ".wma", ".mp4", ".mov", ".webm",
+)
+IMAGE_EXT = (".jpg", ".jpeg", ".png", ".webp", ".bmp", ".tif", ".tiff")
+AUDIO_EXT = (
+    ".mp3", ".m4a", ".wav", ".amr", ".3gp", ".aac",
+    ".flac", ".ogg", ".opus", ".wma", ".mp4", ".mov", ".webm",
+)
+CONTEXT_CHARS = 3000  # 喂给模型的上下文摘要最大字符数
+LOCK_PORT = 47823  # 单实例锁端口：双开会让同一条需求被分析两遍、推两条待审
+_LOCK_SOCK = None
+
+# ===== 录音转写（阿里云百炼 Paraformer，说话人分离）=====
+# key 配在 config.json 的 bailian_api_key（老黄自己填，脚本每轮重读）
+# 流程：本地文件 → getPolicy 拿上传凭证 → 传 OSS → oss:// 地址提交转写任务 → 轮询 → 下载结果 JSON
+BAILIAN_BASE = "https://dashscope.aliyuncs.com/api/v1"
+ASR_MODEL = "paraformer-v2"
+ASR_POLL_INTERVAL = 10   # 轮询间隔（秒）
+ASR_TIMEOUT = 1800       # 转写超时（秒），5 小时录音百炼一般几分钟出结果，留足余量
+TRANSCRIPT_DIR = os.path.join(BASE, "_转写缓存")  # 转写稿缓存：LLM 分析失败重试时不重复计费转写
+# ========================================================
+
+# ===== 本地 OCR（离线，不联网）=====
+# rapidocr(PP-OCRv6 small) + onnxruntime + pymupdf，2026-10-31 为项目A扫描件装好。
+# 实测 180dpi 约 4 秒/页；单份最多 OCR 25 页，防止一份大部头把心跳拖过周期。
+OCR_DPI = 180
+OCR_MAX_PAGES = 25
+PDF_MIN_TEXT_CHARS = 40   # PDF 抽出的有效字符少于这个数 → 判定扫描件，转 OCR
+_OCR_ENGINE = None
+# ================================================
+
+
+def log(msg):
+    line = f"[{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}] {msg}"
+    print(line, flush=True)
+    try:
+        with open(LOG, "a", encoding="utf-8") as f:
+            f.write(line + "\n")
+    except OSError:
+        pass
+
+
+def _ocr_engine():
+    """懒加载本地 OCR 引擎：只有真遇到图片/扫描件才初始化，省掉每次启动的几秒"""
+    global _OCR_ENGINE
+    if _OCR_ENGINE is None:
+        from rapidocr import RapidOCR
+        log("首次加载本地 OCR 引擎（rapidocr / PP-OCRv6 small，离线）")
+        _OCR_ENGINE = RapidOCR()
+    return _OCR_ENGINE
+
+
+def _ocr_any(engine, data):
+    r = engine(data)
+    return "\n".join(str(x) for x in (r.txts or ()))
+
+
+def read_image(path):
+    """图片直接过本地 OCR"""
+    try:
+        text = _ocr_any(_ocr_engine(), path)
+        log(f"OCR 图片 {os.path.basename(path)}：{len(text)} 字")
+        return text
+    except Exception as e:
+        log(f"图片 OCR 失败 {path}：{e}")
+        return ""
+
+
+def read_pdf(path):
+    """PDF 先抽文本层；抽不出来（扫描件）再逐页 OCR"""
+    try:
+        import pymupdf
+    except ImportError:
+        log(f"未装 pymupdf，无法解析 PDF：{path}")
+        return ""
+    try:
+        with pymupdf.open(path) as doc:
+            text = "\n".join(page.get_text() for page in doc)
+            if len("".join(text.split())) >= PDF_MIN_TEXT_CHARS:
+                log(f"PDF 文本层直取 {os.path.basename(path)}：{len(text)} 字")
+                return text
+            total = min(len(doc), OCR_MAX_PAGES)
+            log(f"PDF 无文本层，转 OCR：{os.path.basename(path)}（识别 {total}/{len(doc)} 页）")
+            engine = _ocr_engine()
+            chunks = []
+            for i in range(total):
+                pix = doc[i].get_pixmap(dpi=OCR_DPI)
+                chunks.append(f"\n===== 第 {i + 1} 页 =====\n{_ocr_any(engine, pix.tobytes('png'))}")
+            if len(doc) > total:
+                chunks.append(f"\n（原件共 {len(doc)} 页，只识别前 {total} 页）")
+            return "".join(chunks).strip()
+    except Exception as e:
+        log(f"PDF 解析失败 {path}：{e}")
+        return ""
+
+
+def read_doc(path):
+    """老版 .doc：借本机 Word 转纯文本；不可用就明确报错，不静默丢件"""
+    try:
+        import win32com.client as win32
+    except ImportError:
+        log(f"未装 pywin32，.doc 无法解析，请另存为 docx/pdf：{path}")
+        return ""
+    word = None
+    try:
+        word = win32.DispatchEx("Word.Application")
+        word.Visible = False
+        word.DisplayAlerts = 0
+        doc = word.Documents.Open(os.path.abspath(path), ReadOnly=True, AddToRecentFiles=False)
+        try:
+            text = doc.Content.Text
+        finally:
+            doc.Close(False)
+        log(f"Word 转换 {os.path.basename(path)}：{len(text)} 字")
+        return text
+    except Exception as e:
+        log(f".doc 解析失败 {path}：{e}")
+        return ""
+    finally:
+        if word is not None:
+            try:
+                word.Quit()
+            except Exception:
+                pass
+
+
+def read_text(path):
+    """统一读取入口：txt/md 编码兜底，docx/pdf/doc 提正文，图片走本地 OCR"""
+    low = path.lower()
+    if low.endswith(".pdf"):
+        return read_pdf(path)
+    if low.endswith(".doc"):
+        return read_doc(path)
+    if low.endswith(".docx"):
+        try:
+            with zipfile.ZipFile(path) as z:
+                xml = z.read("word/document.xml").decode("utf-8", "ignore")
+            # 按段落取文本，直接拼 <w:t> 会把整篇糊成一坨，模型看不懂层次
+            lines = []
+            for para in re.findall(r"<w:p[ >].*?</w:p>", xml, re.S):
+                ts = re.findall(r"<w:t[^>]*>([^<]*)</w:t>", para)
+                if ts:
+                    lines.append("".join(ts))
+            text = "\n".join(lines)
+            return text if text.strip() else ""
+        except Exception as e:
+            log(f"docx 解析失败 {path}: {e}")
+            return ""
+    if low.endswith(IMAGE_EXT):
+        return read_image(path)
+    for enc in ("utf-8", "gbk"):
+        try:
+            with open(path, encoding=enc) as f:
+                return f.read()
+        except UnicodeDecodeError:
+            continue
+        except OSError as e:
+            log(f"读取失败 {path}: {e}")
+            return ""
+    log(f"编码无法识别，跳过 {path}")
+    return ""
+
+
+def load_bailian_key():
+    """从 config.json 读百炼 key（每轮重读，老黄填完保存即生效）"""
+    try:
+        with open(_API_CFG, encoding="utf-8") as f:
+            return (json.load(f).get("bailian_api_key") or "").strip()
+    except Exception:
+        return ""
+
+
+def _fmt_ms(ms):
+    """毫秒 → [mm:ss]"""
+    s = int(ms // 1000)
+    return f"[{s // 60:02d}:{s % 60:02d}]"
+
+
+def _bailian_upload(path, api_key):
+    """本地文件传到百炼临时 OSS，返回 oss:// 地址。
+    流程照抄 dashscope SDK _oss_upload.py：getPolicy → OSS 表单上传 → oss://key"""
+    # 1. 拿上传凭证
+    r = requests.get(
+        f"{BAILIAN_BASE}/uploads",
+        params={"action": "getPolicy", "model": ASR_MODEL},
+        headers={"Authorization": f"Bearer {api_key}"},
+        timeout=30,
+    )
+    r.raise_for_status()
+    cert = r.json().get("data") or {}
+    for k in ("policy", "signature", "upload_host", "upload_dir", "oss_access_key_id"):
+        if not cert.get(k):
+            raise RuntimeError(f"上传凭证缺字段 {k}：{str(cert)[:200]}")
+    # 2. 表单上传到 OSS（不带 Authorization，别把 key 泄给存储端）
+    fname = os.path.basename(path)
+    key = cert["upload_dir"] + "/" + fname
+    import mimetypes
+    with open(path, "rb") as fh:
+        up = requests.post(
+            cert["upload_host"],
+            data={
+                "OSSAccessKeyId": cert["oss_access_key_id"],
+                "Signature": cert["signature"],
+                "policy": cert["policy"],
+                "key": key,
+                "x-oss-object-acl": cert.get("x_oss_object_acl", "default"),
+                "x-oss-forbid-overwrite": cert.get("x_oss_forbid_overwrite", "true"),
+                "success_action_status": "200",
+                "x-oss-content-type": mimetypes.guess_type(path)[0] or "application/octet-stream",
+            },
+            files={"file": (fname, fh)},
+            timeout=3600,
+        )
+    if up.status_code != 200:
+        raise RuntimeError(f"OSS 上传失败 status={up.status_code}: {up.text[:200]}")
+    return "oss://" + key
+
+
+def _find_transcription_url(obj):
+    """递归找 transcription_url——百炼任务结果层级有嵌套，不同版本形状不一，别写死路径"""
+    if isinstance(obj, dict):
+        if obj.get("transcription_url"):
+            return obj["transcription_url"]
+        for v in obj.values():
+            r = _find_transcription_url(v)
+            if r:
+                return r
+    elif isinstance(obj, list):
+        for v in obj:
+            r = _find_transcription_url(v)
+            if r:
+                return r
+    return None
+
+
+def _bailian_transcribe(path, api_key):
+    """提交转写任务并轮询到出结果，返回结果 JSON（含 transcripts）"""
+    oss_url = _bailian_upload(path, api_key)
+    log(f"录音已上传百炼临时 OSS：{oss_url[:80]}")
+    r = requests.post(
+        f"{BAILIAN_BASE}/services/audio/asr/transcription",
+        headers={
+            "Authorization": f"Bearer {api_key}",
+            "Content-Type": "application/json",
+            "X-DashScope-Async": "enable",
+            "X-DashScope-OssResourceResolve": "enable",
+        },
+        json={
+            "model": ASR_MODEL,
+            "input": {"file_urls": [oss_url]},
+            "parameters": {
+                "diarization_enabled": True,      # 说话人分离
+                "disfluency_removal_enabled": True,  # 去掉嗯啊语气词
+                "language_hints": ["zh", "en"],
+            },
+        },
+        timeout=60,
+    )
+    r.raise_for_status()
+    body = r.json()
+    task_id = (body.get("output") or {}).get("task_id")
+    if not task_id:
+        raise RuntimeError(f"转写任务提交失败：{str(body)[:300]}")
+    log(f"转写任务已提交：{task_id}")
+    # 3. 轮询
+    deadline = time.time() + ASR_TIMEOUT
+    while time.time() < deadline:
+        time.sleep(ASR_POLL_INTERVAL)
+        q = requests.get(
+            f"{BAILIAN_BASE}/tasks/{task_id}",
+            headers={"Authorization": f"Bearer {api_key}"},
+            timeout=30,
+        )
+        q.raise_for_status()
+        out = q.json().get("output") or {}
+        # 注意：字段是 task_status，不是 status
+        status = out.get("task_status") or out.get("status")
+        if status == "SUCCEEDED":
+            url = _find_transcription_url(out)
+            if not url:
+                raise RuntimeError(f"转写成功但找不到 transcription_url：{str(out)[:300]}")
+            # 4. 下载转写结果 JSON
+            tr = requests.get(url, timeout=120)
+            tr.raise_for_status()
+            return tr.json()
+        if status == "FAILED":
+            raise RuntimeError(f"转写任务失败：{str(out.get('message') or out)[:300]}")
+        log(f"转写中 status={status}，{ASR_POLL_INTERVAL}s 后再查")
+    raise RuntimeError(f"转写超时（{ASR_TIMEOUT}s）")
+
+
+def _transcript_to_text(data):
+    """百炼结果 JSON → 带说话人标签和时间戳的文本。
+    说话人1/2 是声纹自动分的编号，不代表真实身份，由后续 LLM 结合内容判断。"""
+    lines = []
+    for tr in data.get("transcripts", []):
+        last_spk = None
+        buf = []
+        for sent in tr.get("sentences", []):
+            spk = sent.get("speaker_id")
+            text = (sent.get("text") or "").strip()
+            if not text:
+                continue
+            if spk != last_spk and buf:
+                lines.append(f"{_fmt_ms(sent.get('begin_time', 0))} 说话人{last_spk}：{''.join(buf)}")
+                buf = []
+            last_spk = spk
+            buf.append(text)
+        if buf:
+            lines.append(f"说话人{last_spk}：{''.join(buf)}")
+    return "\n".join(lines).strip()
+
+
+def transcribe_audio(path):
+    """音频/视频入口：转写并缓存。成功返回文本，失败返回 None（文件已移 _待人工 并弹窗）。
+    缓存在 _转写缓存/<文件名>.md——LLM 分析失败文件回 inbox 重试时，不重复计费转写。"""
+    name = os.path.basename(path)
+    stem = os.path.splitext(name)[0]
+    os.makedirs(TRANSCRIPT_DIR, exist_ok=True)
+    cache = os.path.join(TRANSCRIPT_DIR, stem + ".md")
+    if os.path.exists(cache):
+        try:
+            with open(cache, encoding="utf-8") as f:
+                text = f.read().strip()
+            if text:
+                log(f"命中转写缓存，跳过重复转写：{name}")
+                return text
+        except OSError:
+            pass
+    # 重发同一份录音但改了文件名（微信/飞书转发常改名）→ 认音频指纹，
+    # 直接复用历史转写稿，不重复调百炼、不重复计费
+    try:
+        import audio_dedup
+        reused = audio_dedup.cached_transcript(path)
+        if reused:
+            text, by = reused
+            log(f"重发录音复用历史转写稿（{by}），跳过重复转写：{name}")
+            return text
+    except Exception as e:
+        log(f"录音重发检查异常（不影响正常转写）：{name}｜{e}")
+    api_key = load_bailian_key()
+    if not api_key:
+        _move_manual(path, "百炼 key 未配置")
+        notify("录音待转写", f"{name}｜config.json 的 bailian_api_key 还没填，已移入 _待人工")
+        return None
+    try:
+        data = _bailian_transcribe(path, api_key)
+        text = _transcript_to_text(data)
+        if not text:
+            raise RuntimeError("转写结果为空")
+        with open(cache, "w", encoding="utf-8") as f:
+            f.write(text)
+        log(f"转写完成：{name} → {len(text)} 字")
+        return text
+    except Exception as e:
+        log(f"转写失败：{name}｜{e}")
+        _move_manual(path, str(e)[:80])
+        notify("录音转写失败", f"{name}｜{str(e)[:60]}｜已移入 _待人工")
+        return None
+
+
+def _move_manual(path, reason):
+    """转写不了不能静默吞件：移入 inbox/_待人工，等老黄处理"""
+    manual = os.path.join(INBOX, "_待人工")
+    os.makedirs(manual, exist_ok=True)
+    dst = os.path.join(manual, os.path.basename(path))
+    if os.path.exists(dst):
+        stem, ext = os.path.splitext(os.path.basename(path))
+        dst = os.path.join(manual, f"{stem}_{datetime.now().strftime('%H%M%S')}{ext}")
+    try:
+        shutil.move(path, dst)
+    except Exception as e:
+        log(f"移入 _待人工 失败：{path}｜{e}")
+    log(f"移入 _待人工（{reason}）：{os.path.basename(path)}")
+
+
+SYSTEM_PROMPT = """你是老黄的需求分析助手。老黄是尔康制药旗下「尔康AI工作台」的产品经理，他的老大是超哥（Gavin，中文名孙超）。老黄把超哥发来的消息、聊天记录、录音转写文本放进 inbox，你要判断：这条信息到底是不是要老黄干活、要干啥。
+注意：录音转写文本里的「说话人1/说话人2」是声纹自动分离的编号，不代表真实身份，你要结合称呼、语气和内容判断哪个是超哥、哪个是老黄，再判断哪些事是派给老黄的。
+
+工作台背景：
+- 尔康AI工作台分两条线：高校线（面向C端）、企业线（私有化部署）
+- 工作台现有项目（实时列表见用户消息，登记时 project 必须从里面选）：
+
+分析要求：
+1. 用大白话，站在产品经理视角判断需求本身，不堆术语
+2. 关联上下文：这条信息和之前哪些需求/项目有关，要明确指出
+3. 模糊的地方必须列出「需要跟超哥确认的问题」
+4. **核心判断标准（老黄明确）**：超哥的所有活儿都是老黄的活儿——老黄就是给超哥做落地的。所以只要内容涉及超哥要推进/负责的事，一律 register=true，不要因为「超哥没直接点名老黄」就跳过。
+5. 若超哥尚未明确派工、需要老黄主动跟进或等分工，title 前缀加「待确认・」，iu 用 重要不紧急；已明确要老黄交付的，title 不加前缀，按紧急程度填 iu。
+6. 纯通知、纯闲聊、与超哥工作无关的内容，register=false。
+7. 只输出 JSON，不要输出任何其他文字
+
+JSON 字段：
+{"has_requirement": true/false,
+ "title": "登记标题，20字内",
+ "project": "所属项目名，从现有项目里选，实在不属于就填 无项目",
+ "iu": "重要且紧急/重要不紧急/紧急不重要/不重要不紧急",
+ "due": "YYYY-MM-DD 或 null",
+ "requirement": "超哥到底要老黄干啥（大白话）",
+ "background": "上下文关联说明",
+ "questions": ["需要跟超哥确认的问题"],
+ "deliverable": "预期交付物：方案/demo/报告/其他",
+ "register": true/false}"""
+
+
+def load_projects():
+    """动态读取工作台实时项目名，登记和提问都用最新列表"""
+    try:
+        with open(os.path.join(WORKBENCH, "data.json"), encoding="utf-8") as f:
+            names = [p.get("name", "") for p in json.load(f).get("projects", [])]
+        return [n for n in names if n]
+    except Exception as e:
+        log(f"读取工作台项目列表失败：{e}")
+        return ["无项目"]
+
+
+def ask_llm(content, src_name):
+    recent = ""
+    try:
+        with open(CONTEXT_MD, encoding="utf-8") as f:
+            recent = f.read()[-CONTEXT_CHARS:]
+    except OSError:
+        pass
+    projects = "、".join(load_projects())
+    user_msg = (
+        f"【工作台现有项目（project 字段只能从这里选）】\n{projects}\n\n"
+        f"【上下文（近期需求与背景摘要）】\n{recent}\n\n"
+        f"【本次入库信息】\n来源文件：{src_name}\n入库时间："
+        f"{datetime.now().strftime('%Y-%m-%d %H:%M')}\n内容：\n{content}"
+    )
+    api_url, api_key, model, src = load_model_config()
+    log(f"本次分析使用模型配置：{src}｜model={model}")
+    resp = requests.post(
+        api_url,
+        headers={"Authorization": f"Bearer {api_key}"},
+        json={
+            "model": model,
+            "messages": [
+                {"role": "system", "content": SYSTEM_PROMPT},
+                {"role": "user", "content": user_msg},
+            ],
+            "temperature": 0.3,
+        },
+        timeout=300,  # 2026-11-05 从 180 提到 300：长转写稿分析偶发超时
+    )
+    resp.raise_for_status()
+    text = resp.json()["choices"][0]["message"]["content"]
+    m = re.search(r"\{.*\}", text, re.S)
+    if not m:
+        raise ValueError(f"模型未返回 JSON：{text[:200]}")
+    return json.loads(m.group(0))
+
+
+def write_analysis(j, src_name, registered, err=""):
+    ts = datetime.now().strftime("%Y-%m-%d %H:%M")
+    stem = os.path.splitext(src_name)[0]
+    lines = [
+        f"# 需求分析 · {stem}",
+        "",
+        f"**分析时间**：{ts}　**来源**：{src_name}　**模型**：{load_model_config()[2]}",
+        "",
+        "## 超哥要老黄干啥",
+        j.get("requirement", "（未识别出明确需求）"),
+        "",
+        "## 上下文关联",
+        j.get("background", "（无）"),
+        "",
+        "## 预期交付物",
+        j.get("deliverable", "（未明确）"),
+        "",
+        "## 需要跟超哥确认的问题",
+    ]
+    # 兜底：模型偶尔把问题返回成 {"问题":…} 对象，别把 dict 串写进分析版
+    qs = [(q if isinstance(q, str) else
+           (str(q.get("问题") or q.get("question") or q.get("text") or "")
+            if isinstance(q, dict) else str(q)))
+          for q in (j.get("questions") or [])]
+    qs = [q for q in qs if q]
+    lines += [f"- {q}" for q in qs] if qs else ["- （无，需求明确）"]
+    lines += [
+        "",
+        "## 工作台登记",
+        f"- 状态：{registered}",
+        f"- 标题：{j.get('title', '—')}",
+        f"- 项目：{j.get('project', '—')}　重要紧急度：{j.get('iu', '—')}"
+        f"　截止：{j.get('due') or '—'}",
+    ]
+    if err:
+        lines += ["", f"## 异常", err]
+    path = os.path.join(OUT, f"{datetime.now().strftime('%Y-%m-%d_%H%M')}_{stem}.md")
+    with open(path, "w", encoding="utf-8") as f:
+        f.write("\n".join(lines))
+    return path
+
+
+def detect_origin(path):
+    """判断文件从哪个通道进来：ob（手机待入库）/ claw（助理 _原始）/ inbox（本地）"""
+    p = os.path.abspath(path).lower()
+    # 助理素材搬进本地 inbox 时会带 claw_ 前缀，靠它识别来源通道
+    if os.path.basename(p).startswith("claw_"):
+        return "claw"
+    try:
+        if p.startswith(os.path.abspath(OB_WAIT).lower()):
+            return "ob"
+        for d in EXTRA_INBOXES:
+            if p.startswith(os.path.abspath(d).lower()):
+                return "claw"
+    except Exception:
+        pass
+    return "inbox"
+
+
+def push_to_pending(j, src_name, origin="inbox"):
+    """把 AI 分析草稿推进工作台待审队列（不直接登记看板）。
+    返回 (是否成功, 说明文字)。"""
+    if not os.path.exists(PUSH_PENDING):
+        return False, "找不到 push_pending.py"
+    tmp = os.path.join(BASE, "_draft_tmp.json")
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(j, f, ensure_ascii=False)
+        r = subprocess.run(
+            [sys.executable, PUSH_PENDING, "--draft-file", tmp,
+             "--source", src_name, "--origin", origin],
+            capture_output=True, text=True, encoding="utf-8",
+            errors="replace", timeout=60,
+        )
+        out = ((r.stdout or "") + (r.stderr or "")).strip()
+        return r.returncode == 0, out[:160]
+    except Exception as e:
+        return False, f"异常：{e}"
+    finally:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+
+
+def register_task(j, src_name):
+    cmd = [
+        sys.executable, ADD_TASK, j.get("title", "超哥需求"),
+        "--project", j.get("project") or "无项目",
+        "--iu", j.get("iu") or "重要不紧急",
+        "--progress", "需求已自动登记，待分析确认",
+        "--note", f"来源：超哥需求入库（{src_name}）｜交付物：{j.get('deliverable', '未明确')}",
+    ]
+    due = j.get("due")
+    if due:
+        cmd += ["--due", str(due)]
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=60, encoding="utf-8", errors="replace")
+        ok = r.returncode == 0
+        log(f"登记 {'成功' if ok else '失败'}：{j.get('title')} {r.stdout.strip()[:120]} {r.stderr.strip()[:120]}")
+        return "已登记到工作台看板" if ok else f"登记失败（exit={r.returncode}）"
+    except Exception as e:
+        log(f"登记异常：{e}")
+        return f"登记异常：{e}"
+
+
+def append_context(j, src_name):
+    ts = datetime.now().strftime("%Y-%m-%d %H:%M")
+    line = f"- {ts}｜{j.get('title', '未命名')}｜{j.get('requirement', '')[:80]}（来源：{src_name}）\n"
+    try:
+        with open(CONTEXT_MD, "a", encoding="utf-8") as f:
+            f.write(line)
+    except OSError as e:
+        log(f"context.md 追加失败：{e}")
+
+
+def move_done(src):
+    os.makedirs(DONE, exist_ok=True)
+    dst = os.path.join(DONE, os.path.basename(src))
+    if os.path.exists(dst):
+        stem, ext = os.path.splitext(os.path.basename(src))
+        dst = os.path.join(DONE, f"{stem}_{datetime.now().strftime('%H%M%S')}{ext}")
+    shutil.move(src, dst)
+
+
+def feishu_push(text):
+    """飞书群机器人推送（webhook 配在 config.json，消息自动带「流水线」关键词前缀）"""
+    hook = ""
+    try:
+        with open(_API_CFG, encoding="utf-8") as f:
+            hook = (json.load(f).get("feishu_webhook") or "").strip()
+    except Exception:
+        return
+    if not hook:
+        return
+    try:
+        requests.post(hook, json={"msg_type": "text",
+                                  "content": {"text": "【流水线】" + text}}, timeout=10)
+    except Exception as e:
+        log(f"飞书推送失败：{e}")
+
+
+def feishu_push_file(filepath):
+    """飞书群推文件：webhook 发不了文件，走应用 bot 上传+发送（feishu_link）"""
+    try:
+        import feishu_link
+        if feishu_link.push_file(filepath):
+            return True
+        feishu_push(f"（文件推送失败，请到本机查看：{filepath}）")
+    except Exception as e:
+        log(f"飞书文件推送失败：{e}")
+        feishu_push(f"（文件推送失败，请到本机查看：{filepath}）")
+    return False
+
+
+def notify(title, msg):
+    """双通道通知：桌面右下角弹窗 + 飞书群推送（2026-11-06 老黄要求）"""
+    feishu_push(f"{title}｜{msg}")
+    ps = (
+        "Add-Type -AssemblyName System.Windows.Forms;"
+        "Add-Type -AssemblyName System.Drawing;"
+        "$n=New-Object System.Windows.Forms.NotifyIcon;"
+        "$n.Icon=[System.Drawing.SystemIcons]::Information;"
+        f"$n.BalloonTipTitle='{title}';"
+        f"$n.BalloonTipText='{msg}';"
+        "$n.Visible=$true;$n.ShowBalloonTip(15000);"
+        "Start-Sleep -Seconds 8;$n.Dispose()"
+    )
+    try:
+        import base64
+        enc = base64.b64encode(ps.encode("utf-16-le")).decode()
+        # PATH 里常找不到 powershell，直接按绝对路径解析
+        exe = next(
+            (p for p in (
+                os.path.join(os.environ.get("SystemRoot", r"C:\Windows"),
+                             r"System32\WindowsPowerShell\v1.0\powershell.exe"),
+                os.path.join(os.environ.get("SystemRoot", r"C:\Windows"),
+                             r"SysWOW64\WindowsPowerShell\v1.0\powershell.exe"),
+            ) if os.path.exists(p)),
+            "powershell.exe",
+        )
+        subprocess.Popen(
+            [exe, "-NoProfile", "-WindowStyle", "Hidden", "-EncodedCommand", enc],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        )
+        log(f"已发送桌面通知：{title}")
+    except Exception as e:
+        log(f"通知发送失败：{e}")
+
+
+def mirror_to_ob(content, src_name, report_path, j, registered):
+    """单向镜像到 Obsidian：原始素材 + 分析报告 + 台账一行"""
+    try:
+        os.makedirs(OB_RAW, exist_ok=True)
+        os.makedirs(OB_REPORT, exist_ok=True)
+        now = datetime.now()
+        base = f"{now.strftime('%Y-%m-%d_%H%M')}_{os.path.splitext(src_name)[0]}"
+
+        raw_path = os.path.join(OB_RAW, base + ".md")
+        with open(raw_path, "w", encoding="utf-8") as f:
+            f.write(
+                "---\n"
+                f"date: {now.strftime('%Y-%m-%d %H:%M')}\n"
+                f"source: {src_name}\n"
+                "type: 超哥需求-原始素材\n"
+                "---\n\n" + content
+            )
+
+        shutil.copy2(report_path, os.path.join(OB_REPORT, base + ".md"))
+
+        if not os.path.exists(OB_LEDGER):
+            with open(OB_LEDGER, "w", encoding="utf-8") as f:
+                f.write("# 超哥需求台账\n\n> 流水线自动追加，勿手改结构；详情见「分析报告」「原始素材」\n\n")
+        with open(OB_LEDGER, "a", encoding="utf-8") as f:
+            f.write(
+                f"- {now.strftime('%Y-%m-%d %H:%M')}｜[[{base}]]｜{j.get('title', '')}"
+                f"｜{j.get('project', '')}｜{j.get('deliverable', '')}"
+                f"｜截止 {j.get('due') or '—'}｜{registered}\n"
+            )
+        log(f"已镜像到 OB：{base}")
+    except Exception as e:
+        log(f"OB 镜像失败（不影响本地流程）：{e}")
+
+
+def process(path):
+    name = os.path.basename(path)
+    is_audio = name.lower().endswith(AUDIO_EXT)
+    dedup = None
+    log(f"发现新入库：{name}")
+    # 收到素材即时反馈（2026-11-05 老黄要求：收件要有回音）
+    if is_audio:
+        feishu_push(f"已收到录音素材：{name}，正在转写（约1-3分钟）→ 之后进入需求分析")
+    else:
+        feishu_push(f"已收到素材：{name}，正在解析 → 之后进入需求分析")
+    if is_audio:
+        content = transcribe_audio(path)
+        if content is None:
+            return  # 转写失败/未配 key，已移 _待人工 并弹窗
+        # ===== 录音重发分流（2026-11-07 老黄要求）=====
+        # 老的 processed_hashes 是「处理过就一律跳过」，会把没评审过的录音也吞掉。
+        # 这里先按「有没有评审过」判定：评审过的跳过，没评审过的照常加进来。
+        try:
+            import audio_dedup
+            dedup = audio_dedup.check(path, content)
+        except Exception as e:
+            log(f"录音重发判定异常（按新录音正常处理）：{name}｜{e}")
+        if dedup and dedup.get("action") == "skip":
+            log(f"录音重发已跳过（已评审）：{name}｜{dedup['verdict']}｜{dedup['match_by']}")
+            feishu_push(f"录音「{name}」重发已跳过：{dedup['verdict']}；"
+                        f"不新建需求、不再推待审。"
+                        f"（认出是同一份的依据：{dedup['match_by']}）")
+            move_done(path)
+            return
+        if dedup and dedup.get("action") == "attach":
+            try:
+                import demand_agent
+                res = demand_agent.attach_material(
+                    dedup["req_id"], name, content, [dedup["reason"]])
+            except Exception as e:
+                res = None
+                log(f"录音挂回已有需求失败（退回按新录音处理）：{name}｜{e}")
+            if res is not None:
+                log(f"录音重发已挂回未评审需求：{name} → {dedup['req_id']}")
+                feishu_push(f"录音「{name}」没评审过，转写全文已挂回已有需求 "
+                            f"{dedup['req_id']}，不重复建第二条：{dedup['verdict']}")
+                move_done(path)
+                return
+            dedup = None  # 挂靠没成，按新录音正常入库
+        # 转写稿单独留档（分析版），原始音频照常归档，方便回听核对
+        # 同一文件重试时复用同一份留档名，避免分析版堆重复文件
+        try:
+            os.makedirs(OUT, exist_ok=True)
+            tp = os.path.join(OUT, f"转写稿_{os.path.splitext(name)[0]}.md")
+            if not os.path.exists(tp):
+                with open(tp, "w", encoding="utf-8") as f:
+                    f.write(f"# 录音转写稿 · {os.path.splitext(name)[0]}\n\n"
+                            f"**来源**：{name}　**转写**：百炼 {ASR_MODEL}（说话人分离，编号≠真实身份）\n\n---\n\n{content}\n")
+                log(f"转写稿已留档：{tp}")
+            else:
+                log(f"转写稿留档已存在，跳过：{tp}")
+        except OSError as e:
+            log(f"转写稿留档失败：{e}")
+        # OB 专存：录音转写原文单独存一份（老黄 2026-11-05 要求）
+        try:
+            os.makedirs(OB_TRANSCRIPT, exist_ok=True)
+            ob_tp = os.path.join(OB_TRANSCRIPT, f"{os.path.splitext(name)[0]}.md")
+            with open(ob_tp, "w", encoding="utf-8") as f:
+                f.write("---\n"
+                        f"date: {datetime.now().strftime('%Y-%m-%d %H:%M')}\n"
+                        f"source: {name}\n"
+                        "type: 录音转写\n"
+                        "---\n\n" + content + "\n")
+            log(f"转写原文已存 OB：{ob_tp}")
+        except OSError as e:
+            log(f"转写原文存 OB 失败：{e}")
+    else:
+        content = read_text(path)
+    if not content.strip():
+        # 读不出文字不能静默归档，否则 OCR 一挂磨就把素材吞了没人知道
+        try:
+            size_kb = os.path.getsize(path) // 1024
+        except OSError:
+            size_kb = 0
+        failed_dir = os.path.join(INBOX, "_待人工")
+        os.makedirs(failed_dir, exist_ok=True)
+        try:
+            shutil.move(path, os.path.join(failed_dir, name))
+        except Exception as e:
+            log(f"移入 _待人工 失败：{name}｜{e}")
+        log(f"读不出文字（{size_kb}KB），已移入 inbox/_待人工：{name}")
+        notify("素材读不出文字", f"{name}｜{size_kb}KB｜已移到 inbox\\_待人工，请转格式或手动处理")
+        return
+    h = content_hash(content)
+    state = _load_state()
+    # 没评审过的录音要「加进来」，不能被老的「处理过就跳过」指纹库拦掉
+    bypass_hash = bool(is_audio and dedup and dedup.get("action") == "new")
+    if h in state and not bypass_hash:
+        log(f"内容已处理过（指纹命中 {state[h]}），跳过：{name}")
+        move_done(path)
+        return
+    if bypass_hash:
+        log(f"录音未评审，重发按新素材入库（绕开旧指纹拦截）：{name}")
+    # 2026-11-06 起交给需求分析 agent（状态机会话），不再走一次性分析+工作台推送
+    # 防重复：claw 会把录音转写稿落 _原始（claw_*_录音转写.md），与 watcher 自己的转写
+    # 是同一份录音，按主题名匹配近 24h 内已建会话，命中则跳过
+    m_topic = re.match(r"claw_.+_(.+)_录音转写\.md$", name)
+    if m_topic:
+        topic = m_topic.group(1)
+        sess_dir = os.path.join(BASE, "需求会话")
+        if os.path.isdir(sess_dir):
+            cutoff = time.time() - 86400
+            for fn in os.listdir(sess_dir):
+                if not fn.endswith(".json"):
+                    continue
+                if os.path.getmtime(os.path.join(sess_dir, fn)) < cutoff:
+                    continue
+                try:
+                    s = json.load(open(os.path.join(sess_dir, fn), encoding="utf-8"))
+                except Exception:
+                    continue
+                if topic and topic in (s.get("source_file") or ""):
+                    log(f"重复素材（claw 转写稿与已建会话 {s['id']} 同主题），跳过：{name}")
+                    feishu_push(f"检测到重复素材（{s['id']} 已在分析），已跳过：{name}")
+                    mirror_raw_to_ob(content, name)
+                    state[h] = f"{datetime.now().strftime('%Y-%m-%d %H:%M')} {name}"
+                    _save_state(state)
+                    move_done(path)
+                    return
+    # 同一批素材自动归拢（第二层防线）：分批到达 / 飞书单独发的附件，
+    # 有证据就挂回已有需求，不再另起一条需求让 AI 只看到半份材料。
+    attached_to = None
+    # 重发的一批录音彼此是独立的会，不能因为「落盘时间近、词语撞上」被并成一条需求。
+    # 同批归拢本来是给「聊天记录 + 后补附件」用的，音频默认各走各的。
+    skip_batch = False
+    if is_audio and dedup and dedup.get("action") == "new":
+        try:
+            import audio_dedup as _ad
+            skip_batch = bool(_ad.load_cfg().get("keep_separate", True))
+        except Exception:
+            skip_batch = True
+    if skip_batch:
+        log(f"重发录音按独立需求处理，跳过同批挂靠：{name}")
+    if not skip_batch:
+        try:
+            import material_batch
+            hit = material_batch.find_attachable_session(name, content)
+            if hit:
+                import demand_agent
+                s_hit, _score, why = hit
+                demand_agent.attach_material(s_hit["id"], name, content, why)
+                attached_to = s_hit["id"]
+        except Exception as e:
+            log(f"同批挂靠检查失败（退回按新需求正常处理）：{name}｜{e}")
+            attached_to = None
+    if not attached_to:
+        try:
+            import demand_agent
+            demand_agent.new_session(name, content)
+        except Exception as e:
+            log(f"需求 agent 启动失败（文件留在 inbox 下轮重试）：{name}｜{e}")
+            feishu_push(f"{name} 需求分析启动失败，下轮自动重试")
+            return
+    else:
+        log(f"同批素材已挂靠：{name} → {attached_to}（未新建需求）")
+    mirror_raw_to_ob(content, name)
+    state[h] = f"{datetime.now().strftime('%Y-%m-%d %H:%M')} {name}"
+    _save_state(state)
+    move_done(path)
+    log(f"已归档：{name} → inbox/已处理（需求会话接管）")
+
+
+def mirror_raw_to_ob(content, src_name):
+    """单向镜像原始素材到 OB（新流程只镜像素材，分析产物由需求 agent 管理）"""
+    try:
+        os.makedirs(OB_RAW, exist_ok=True)
+        base = f"{datetime.now().strftime('%Y-%m-%d_%H%M')}_{os.path.splitext(src_name)[0]}"
+        with open(os.path.join(OB_RAW, base + ".md"), "w", encoding="utf-8") as f:
+            f.write("---\n"
+                    f"date: {datetime.now().strftime('%Y-%m-%d %H:%M')}\n"
+                    f"source: {src_name}\n"
+                    "type: 超哥需求-原始素材\n"
+                    "---\n\n" + content)
+        log(f"原始素材已镜像 OB：{base}")
+    except Exception as e:
+        log(f"OB 原始素材镜像失败：{e}")
+
+
+def pull_from_ob_wait():
+    """把 OB「待入库」目录里的手机端笔记搬进本地 inbox（手机 → 百度同步 → 本机）"""
+    if not os.path.isdir(OB_WAIT):
+        return
+    for name in sorted(os.listdir(OB_WAIT)):
+        p = os.path.join(OB_WAIT, name)
+        if not os.path.isfile(p) or name.startswith(".") or name.startswith("~"):
+            continue
+        if not name.lower().endswith(SUPPORTED_EXT):
+            continue
+        # 手机通道的音频不读内容，原样搬进 inbox 交给转写流程
+        if name.lower().endswith(AUDIO_EXT):
+            dst = os.path.join(INBOX, name)
+            if os.path.exists(dst):
+                stem, ext = os.path.splitext(name)
+                dst = os.path.join(INBOX, f"{stem}_{datetime.now().strftime('%H%M%S')}{ext}")
+            try:
+                shutil.move(p, dst)
+                log(f"手机通道接收到音频：{name}")
+            except Exception as e:
+                log(f"手机通道音频搬运失败 {name}：{e}")
+            continue
+        try:
+            text = read_text(p)
+            if not text.strip():
+                continue
+            if name.lower().endswith(".docx"):
+                name = os.path.splitext(name)[0] + ".txt"
+            dst = os.path.join(INBOX, name)
+            with open(dst, "w", encoding="utf-8") as f:
+                f.write(text)
+            os.remove(p)  # 内容已进 inbox，镜像时会重新生成「原始素材」，不留重复
+            log(f"手机通道接收到：{name}")
+        except Exception as e:
+            log(f"手机通道搬运失败 {name}：{e}")
+
+
+def _load_state():
+    try:
+        with open(STATE, encoding="utf-8") as f:
+            return json.load(f)
+    except Exception:
+        return {}
+
+
+def _save_state(s):
+    try:
+        with open(STATE, "w", encoding="utf-8") as f:
+            json.dump(s, f, ensure_ascii=False, indent=1)
+    except Exception as e:
+        log(f"指纹库写入失败：{e}")
+
+
+def content_hash(text):
+    import hashlib
+    norm = "".join(text.split())  # 忽略空白差异
+    return hashlib.md5(norm.encode("utf-8")).hexdigest()
+
+
+def pull_from_extra():
+    """方案A·定死分工：Claw 只落原始素材，watcher 独占分析。
+
+    只扫 <项目>\\_原始\\ 下的 txt/md/docx/log（递归，跳过 _已归档\\）；
+    项目根目录下的 00_/02_/05_/06_ 等分析产出、政策文件、附件、往来记录一律不碰。
+    同一主题的整理版 + 原文会合并成一份入库，避免重复登记。
+    """
+    for src_dir in EXTRA_INBOXES:
+        if not os.path.isdir(src_dir):
+            continue
+        for proj in sorted(os.listdir(src_dir)):
+            proj_path = os.path.join(src_dir, proj)
+            if proj.startswith(".") or not os.path.isdir(proj_path):
+                continue
+            raw_root = os.path.join(proj_path, RAW_DIRNAME)
+            if not os.path.isdir(raw_root):
+                continue
+            groups = {}
+            for root, dirs, files in os.walk(raw_root):
+                dirs[:] = [d for d in dirs if d != RAW_ARCHIVED and not d.startswith(".")]
+                for name in sorted(files):
+                    if name.startswith("~") or not name.lower().endswith(SUPPORTED_EXT):
+                        continue
+                    # 音频/视频不进文本合并组：原样搬进 inbox 走转写流程
+                    #（2026-11-05 修：之前 read_text 读二进制返回空，音频被误扫进 _待人工）
+                    if name.lower().endswith(AUDIO_EXT):
+                        dst = os.path.join(INBOX, name)
+                        if os.path.exists(dst):
+                            stem, ext = os.path.splitext(name)
+                            dst = os.path.join(INBOX, f"{stem}_{datetime.now().strftime('%H%M%S')}{ext}")
+                        try:
+                            shutil.move(os.path.join(root, name), dst)
+                            log(f"助理音频接入：{proj}/{name}")
+                        except Exception as e:
+                            log(f"助理音频搬运失败 {proj}/{name}：{e}")
+                        continue
+                    key = re.sub(r"(聊天记录原文|聊天记录|_整理版|_原始包|_OCR全文|_OCR)$", "",
+                                 os.path.splitext(name)[0]).strip("_")
+                    # 飞书落盘文件名带 日期_时分秒_ 前缀，一并去掉，素材名才干净
+                    key = re.sub(r"^\d{4}-\d{2}-\d{2}[_\s]*(\d{6}[_\s]*)?",
+                                 "", key).strip("_") or "未命名"
+                    groups.setdefault(key, []).append(os.path.join(root, name))
+
+            # ===== 同一批素材自动归拢（2026-11-07，老黄需求）=====
+            # 老黄一次发来的「聊天记录 + 批复截图」会因文件名不同被拆成多条需求，
+            # 写纪要的那条拿不到批复正文。有可核对证据才合并：共享主题词 /
+            # 正文直接引用 / 主文档+附件搭配且落盘相邻。只靠「时间接近」不合并。
+            merged_keys = set()
+            try:
+                import material_batch
+                mbcfg = material_batch.load_cfg()
+                if mbcfg.get("enabled", True) and len(groups) > 1:
+                    items = []
+                    for gkey, gpaths in groups.items():
+                        names = [os.path.basename(p) for p in gpaths]
+                        main_name = next(
+                            (n for n in names if material_batch.kind_of(n) == "main"), names[0])
+                        txt = ""
+                        for p in gpaths:
+                            if p.lower().endswith((".md", ".txt", ".log")):
+                                try:
+                                    txt += (read_text(p) or "")[:4000]
+                                except Exception:
+                                    pass
+                        try:
+                            mt = min(os.path.getmtime(p) for p in gpaths)
+                        except OSError:
+                            mt = time.time()
+                        items.append({"name": main_name, "text": txt, "mtime": mt,
+                                      "project": proj, "paths": gpaths, "key": gkey})
+                    for batch in material_batch.group_batches(items, mbcfg):
+                        if len(batch) < 2:
+                            continue
+                        all_paths = [p for it in batch for p in it["paths"]]
+                        parts = []
+                        for p in sorted(all_paths, key=lambda x: (
+                                0 if x.lower().endswith((".md", ".txt", ".log")) else 1, x)):
+                            try:
+                                t = read_text(p)
+                            except Exception as e:
+                                log(f"同批素材读取失败 {os.path.basename(p)}：{e}")
+                                continue
+                            if t and t.strip():
+                                parts.append({"name": os.path.basename(p), "text": t,
+                                              "mtime": os.path.getmtime(p), "project": proj})
+                        if len(parts) < 2:
+                            continue
+                        reasons = []
+                        for i in range(len(batch) - 1):
+                            _, rs = material_batch.evidence(batch[i], batch[i + 1], mbcfg)
+                            reasons.extend(rs)
+                        bid = material_batch.new_batch_id(
+                            proj + "|" + "|".join(it["key"] for it in batch))
+                        body, report = material_batch.build_merged_material(
+                            parts, bid, reasons, mbcfg)
+                        dst = os.path.join(INBOX, f"claw_{proj}_同批_{bid}.md")
+                        if os.path.exists(dst):
+                            continue
+                        with open(dst, "w", encoding="utf-8") as f:
+                            f.write(body)
+                        archive_raw(all_paths)
+                        merged_keys.update(it["key"] for it in batch)
+                        log(f"同批素材归拢：{proj}｜{bid}｜{len(parts)} 份 → "
+                            f"{os.path.basename(dst)}｜配对销账 {report['paired']} 处｜"
+                            f"未确认占位符 {report['unpaired_placeholders']} 个")
+                        material_batch.log_batch({
+                            "action": "入库前跨文件归拢", "batch_id": bid,
+                            "target": os.path.basename(dst), "project": proj,
+                            "files": "、".join(os.path.basename(p) for p in all_paths),
+                            "reasons": reasons[:6], "report": report})
+                        feishu_push(
+                            f"检测到同一批素材共 {len(parts)} 份，已归拢成一条需求再分析"
+                            f"（批次 {bid}）：{'、'.join(os.path.basename(p) for p in all_paths)[:180]}\n"
+                            f"可核对配对 {report['paired']} 处；仍有 "
+                            f"{report['unpaired_placeholders']} 个附件占位符无法确认对应关系，"
+                            f"未替你猜。")
+            except Exception as e:
+                log(f"同批归拢预处理失败（不影响单份素材正常入库）：{e}")
+
+            for key, paths in groups.items():
+                if key in merged_keys:
+                    continue
+                dst = os.path.join(INBOX, f"claw_{proj}_{key}.md")
+                if os.path.exists(dst):
+                    archive_raw(paths)  # 同名已入过库，源文件归档，靠内容指纹兜底
+                    continue
+                # 2026-11-07 修：原逻辑「同组只要有 md/txt 就跳过所有 pdf/doc」，
+                # 会把聊天记录里提到的批复 PDF 正文直接丢掉——老黄质疑的正是这个。
+                # 现在只有「这份 PDF 自己带着 _OCR全文/_整理版」才跳过；聊天记录不算它的文字版。
+                def _own_text_ver(pdf_path):
+                    stem = os.path.splitext(os.path.basename(pdf_path))[0]
+                    return any(
+                        q.lower().endswith((".md", ".txt"))
+                        and stem in os.path.splitext(os.path.basename(q))[0]
+                        and re.search(r"(_OCR全文|_整理版|_OCR)", os.path.basename(q))
+                        for q in paths)
+                texts = []
+                for p in sorted(paths, key=lambda x: (0 if x.lower().endswith((".md", ".txt")) else 1, x)):
+                    if p.lower().endswith((".pdf", ".doc", ".docx")) and _own_text_ver(p):
+                        continue
+                    t = read_text(p)
+                    if t.strip():
+                        texts.append((os.path.basename(p), t))
+                if not texts:
+                    # 一个都读不出来（OCR/格式不支持）：移进 _待人工 并报一次，别每轮无声重试
+                    manual = os.path.join(raw_root, "_待人工")
+                    os.makedirs(manual, exist_ok=True)
+                    moved = []
+                    for p in paths:
+                        try:
+                            shutil.move(p, os.path.join(manual, os.path.basename(p)))
+                            moved.append(os.path.basename(p))
+                        except Exception:
+                            pass
+                    if moved:
+                        log(f"读不出文字，移入 _原始/_待人工：{proj}/{key}｜{moved}")
+                        notify("素材读不出文字", f"{proj}｜{'、'.join(moved)[:60]}｜已移到 _原始\\_待人工")
+                    continue
+                body = ""
+                for i, (name, t) in enumerate(texts):
+                    head = f"\n\n---\n\n## 附：{name}\n\n" if i else ""
+                    # 附件实体（PDF/图片等）确实读出正文时留个标记，
+                    # 让 demand_agent.material_gap 知道这份附件不是「只有文件名」
+                    if name.lower().endswith((".pdf", ".doc", ".docx", ".jpg", ".jpeg",
+                                             ".png", ".webp", ".bmp", ".tif", ".tiff")):
+                        head += f"【附件正文·已读取】{name}\n\n"
+                    body += head + t
+                try:
+                    with open(dst, "w", encoding="utf-8") as f:
+                        f.write(body)
+                    archive_raw(paths)
+                    log(f"助理原始素材接入：{proj}/{key}（合并 {len(texts)} 份）→ {os.path.basename(dst)}")
+                except Exception as e:
+                    log(f"助理原始素材搬运失败 {proj}/{key}：{e}")
+
+
+def archive_raw(paths):
+    """把已入库的原始素材搬进 _原始\\_已归档\\：不删除，出问题可回捞"""
+    for p in paths:
+        try:
+            root = os.path.dirname(os.path.abspath(p))
+            while os.path.basename(root) != RAW_DIRNAME and os.path.dirname(root) != root:
+                root = os.path.dirname(root)
+            done = os.path.join(root, RAW_ARCHIVED)
+            os.makedirs(done, exist_ok=True)
+            dst = os.path.join(done, os.path.basename(p))
+            if os.path.exists(dst):
+                stem, ext = os.path.splitext(os.path.basename(p))
+                dst = os.path.join(done, f"{stem}_{datetime.now().strftime('%H%M%S')}{ext}")
+            shutil.move(p, dst)
+        except Exception as e:
+            log(f"原始素材归档失败 {p}：{e}")
+
+
+def pull_from_recorder():
+    """录音投递通道：把 录音投递\\ 里的文件原样搬进 inbox（不读内容，音频交给转写流程）"""
+    if not os.path.isdir(RECORDER_INBOX):
+        return
+    for name in sorted(os.listdir(RECORDER_INBOX)):
+        p = os.path.join(RECORDER_INBOX, name)
+        if not os.path.isfile(p) or name.startswith(".") or name.startswith("~"):
+            continue
+        dst = os.path.join(INBOX, name)
+        if os.path.exists(dst):
+            stem, ext = os.path.splitext(name)
+            dst = os.path.join(INBOX, f"{stem}_{datetime.now().strftime('%H%M%S')}{ext}")
+        try:
+            shutil.move(p, dst)
+            log(f"录音投递接收到：{name}")
+        except Exception as e:
+            log(f"录音投递搬运失败 {name}：{e}")
+
+
+ANSWER_DIR = r"D:\WorkBuddy\Claw\需求答复"  # claw 落老黄的回答/评审/批阅指令
+
+def pull_answers():
+    """需求答复通道：claw 落盘老黄的指令，第一行格式「REQ编号|动作|内容」。
+    动作：回答 / 评审通过 / 评审驳回 / 批阅可以 / 批阅意见 / 核实（2026-11-09 新增）"""
+    if not os.path.isdir(ANSWER_DIR):
+        return
+    for name in sorted(os.listdir(ANSWER_DIR)):
+        p = os.path.join(ANSWER_DIR, name)
+        if not os.path.isfile(p) or name.startswith(".") or name.startswith("~"):
+            continue
+        try:
+            text = open(p, encoding="utf-8", errors="replace").read().strip()
+        except OSError as e:
+            log(f"需求答复读取失败 {name}：{e}")
+            continue
+        done_dir = os.path.join(ANSWER_DIR, "已处理")
+        os.makedirs(done_dir, exist_ok=True)
+        try:
+            shutil.move(p, os.path.join(done_dir, name))
+        except Exception as e:
+            log(f"需求答复归档失败 {name}：{e}")
+            continue
+        first = text.split("\n", 1)[0].strip()
+        body = text.split("\n", 1)[1].strip() if "\n" in text else ""
+        parts = [x.strip() for x in first.split("|")]
+        if len(parts) < 2 or not parts[0].startswith("REQ-"):
+            log(f"需求答复格式不识别：{name}")
+            feishu_push(f"需求答复格式不识别：{name}｜第一行需为「REQ编号|动作|内容」")
+            continue
+        req_id, action = parts[0], parts[1]
+        arg = parts[2] if len(parts) > 2 else ""
+        executor = parts[3] if len(parts) > 3 else "codex"
+        import demand_agent
+        try:
+            if action == "回答":
+                src = "feishu" if name.startswith("feishu_") else "claw"
+                demand_agent.apply_answer(req_id, body or arg, source=src)
+            elif action == "评审通过":
+                demand_agent.apply_review(req_id, "通过", assignment=(arg or None),
+                                          executor=executor)
+            elif action == "评审驳回":
+                demand_agent.apply_review(req_id, "驳回")
+            elif action == "批阅可以":
+                demand_agent.apply_feedback(req_id, "", final_ok=True)
+            elif action == "批阅意见":
+                demand_agent.apply_feedback(req_id, body or arg)
+            elif action in ("核实", "核实细节"):
+                # 2026-11-09 老黄：问清文章细节再决定，不归档也不重做
+                src = "feishu" if name.startswith("feishu_") else "claw"
+                rec = demand_agent.verify_detail(req_id, body or arg, source=src)
+                feishu_push(
+                    f"【{req_id} 核实答复】\n问：{rec['q']}\n答：{rec['a']}\n\n"
+                    f"谁答的：{rec.get('answer_who') or '内置核实助手'}"
+                    f"（这份产出由 {rec.get('executor_label') or '未记录的执行器'} 完成）。\n"
+                    "（只是核实，产出仍在④待阅队列；确认后再回「批阅可以」或「批阅意见」）")
+            else:
+                feishu_push(f"需求答复动作不识别：{action}（{name}）")
+        except FileNotFoundError:
+            feishu_push(f"找不到需求会话 {req_id}（{name}）")
+        except Exception as e:
+            log(f"需求答复处理失败 {name}：{e}")
+            feishu_push(f"需求答复处理失败 {name}：{e}")
+
+
+def retry_stuck_analyzing():
+    """analyzing 卡住超过 10 分钟（如 LLM 超时后没人管）→ 自动续跑一轮。
+
+    每轮最多捞 2 条：批量录音一次进来时，续跑也会调模型，
+    全捞会把本轮扫描堵死，飞书指令没人接。
+    """
+    sess_dir = os.path.join(BASE, "需求会话")
+    if not os.path.isdir(sess_dir):
+        return
+    cutoff = time.time() - 600
+    done = 0
+    for fn in os.listdir(sess_dir):
+        if done >= 2:
+            break
+        if not fn.endswith(".json"):
+            continue
+        p = os.path.join(sess_dir, fn)
+        try:
+            if os.path.getmtime(p) > cutoff:
+                continue
+            s = json.load(open(p, encoding="utf-8"))
+        except Exception:
+            continue
+        if s.get("status") != "analyzing":
+            continue
+        try:
+            import demand_agent
+            log(f"{s['id']} analyzing 卡住超10分钟，自动续跑")
+            demand_agent._run_round(s)
+            done += 1
+        except Exception as e:
+            log(f"{s['id']} 自动续跑失败：{e}")
+
+
+def retry_stuck_executing():
+    """executing/self_review 卡住超 30 分钟 → 拉独立 worker 补跑。
+
+    场景：心跳或工作台服务被重启，早期 daemon 线程被杀，会话永远卡在执行中。
+    2026-11-07 后派发已改为独立进程，这里只作兜底。
+    """
+    sess_dir = os.path.join(BASE, "需求会话")
+    if not os.path.isdir(sess_dir):
+        return
+    cutoff = time.time() - 1800
+    for fn in os.listdir(sess_dir):
+        if not fn.endswith(".json"):
+            continue
+        p = os.path.join(sess_dir, fn)
+        try:
+            if os.path.getmtime(p) > cutoff:
+                continue
+            s = json.load(open(p, encoding="utf-8"))
+        except Exception:
+            continue
+        if s.get("status") not in ("executing", "self_review"):
+            continue
+        last = s.get("respawn_at", 0)
+        if last and time.time() - last < 1800:
+            continue
+        try:
+            import demand_agent
+            out_dir = s.get("output_dir") or ""
+            if not out_dir or not os.path.isdir(out_dir):
+                continue
+            mode = "exec" if s["status"] == "executing" else "review"
+            s["respawn_at"] = time.time()
+            demand_agent._save(s)
+            demand_agent._start_worker(s["id"], out_dir, mode)
+            log(f"{s['id']} {s['status']} 卡住超30分钟，独立 worker 自动补跑（{mode}）")
+        except Exception as e:
+            log(f"{s['id']} 自动补跑失败：{e}")
+
+
+def _audio_needs_asr(p):
+    """这份音频要不要真调百炼？命中历史转写稿（原名或音频指纹）就不用"""
+    stem = os.path.splitext(os.path.basename(p))[0]
+    if os.path.exists(os.path.join(TRANSCRIPT_DIR, stem + ".md")):
+        return False
+    try:
+        import audio_dedup
+        return audio_dedup.cached_transcript(p) is None
+    except Exception:
+        return True
+
+
+def scan_once():
+    retry_stuck_analyzing()
+    retry_stuck_executing()
+    pull_answers()
+    pull_from_recorder()
+    pull_from_ob_wait()
+    pull_from_extra()
+    # 一次投十几份录音时，真要调转写的分批做：否则一轮串行转写几十分钟，
+    # pull_answers（飞书指令）和状态推进全被堵在后面没人接。
+    try:
+        import audio_dedup
+        cap = int(audio_dedup.load_cfg().get("max_per_tick", 2))
+    except Exception:
+        cap = 2
+    budget, deferred = cap, 0
+    for name in sorted(os.listdir(INBOX)):
+        p = os.path.join(INBOX, name)
+        if not os.path.isfile(p):
+            continue
+        if name.startswith("~") or not name.lower().endswith(SUPPORTED_EXT):
+            continue
+        if name.lower().endswith(AUDIO_EXT) and _audio_needs_asr(p):
+            if budget <= 0:
+                deferred += 1
+                continue
+            budget -= 1
+        process(p)
+    if deferred:
+        log(f"本轮 {deferred} 份新录音排队等下轮转写（每轮最多 {cap} 份，不阻塞指令通道）")
+
+
+def acquire_single_instance():
+    """单实例锁：占用本地端口，拿不到说明已有心跳在跑，直接退出。
+    防的是「双击两次 / 自启+手动」双开——双开会把同一条需求分析两遍、推两条待审。"""
+    global _LOCK_SOCK
+    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        s.bind(("127.0.0.1", LOCK_PORT))
+        s.listen(1)
+        _LOCK_SOCK = s
+        return True
+    except OSError:
+        try:
+            s.close()
+        except OSError:
+            pass
+        return False
+
+
+def main():
+    os.makedirs(INBOX, exist_ok=True)
+    os.makedirs(OUT, exist_ok=True)
+    if not acquire_single_instance():
+        msg = f"已有心跳在运行（本地端口 {LOCK_PORT} 被占用），本进程退出，不重复分析"
+        log(msg)
+        print(msg)
+        return
+    log(f"心跳启动，每 {CHECK_INTERVAL} 秒扫描 {INBOX}")
+    # 飞书长连接守护（阶段2「进」方向）：群里@机器人/单聊的消息 → 需求答复通道
+    try:
+        import feishu_link
+        threading.Thread(target=feishu_link.start, daemon=True).start()
+        log("飞书长连接守护已启动（群消息 → 需求答复）")
+    except Exception as e:
+        log(f"飞书长连接守护启动失败（不影响心跳）：{e}")
+    while True:
+        try:
+            scan_once()
+        except Exception as e:
+            log(f"本轮扫描异常：{e}")
+        time.sleep(CHECK_INTERVAL)
+
+
+if __name__ == "__main__":
+    main()

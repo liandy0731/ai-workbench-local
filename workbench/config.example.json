@@ -1,0 +1,9 @@
+{
+  "user_name": "你的名字",
+  "reminder_mode": "workbuddy-client",
+  "reminders": {
+    "morning": "09:30",
+    "afternoon": "14:00"
+  },
+  "_说明": "复制本文件为同名 config.json 后填入自己的值；真实密钥与业务数据禁止提交到 git。"
+}

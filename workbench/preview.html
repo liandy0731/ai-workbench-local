@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HTML 审阅版</title>
+<style>
+/* 21:58 老黄：文档类交付物审阅版统一 HTML，链接点开整页看；确认不用改后再转 Word/飞书文档 */
+html,body{max-width:100%;overflow-x:hidden;}
+body{margin:0;background:#eef1f6;color:#1c2430;font:15px/1.85 "Microsoft YaHei",system-ui,sans-serif;word-break:break-word;overflow-wrap:anywhere;}
+.top{position:sticky;top:0;z-index:5;background:#fff;border-bottom:1px solid #d9e0ea;padding:11px 22px;display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;}
+.top .fname{font-weight:700;font-size:14.5px;color:#2f6fed;word-break:break-word;overflow-wrap:anywhere;min-width:0;}
+.top .note{font-size:12px;color:#7a8699;}
+.top .ops{margin-left:auto;display:flex;gap:8px;flex-wrap:wrap;}
+.btn{border:1px solid #2f6fed;background:#2f6fed;color:#fff;border-radius:8px;padding:5px 13px;font-size:12.5px;cursor:pointer;text-decoration:none;}
+.btn.ghost{background:#fff;color:#2f6fed;}
+.wrap{max-width:900px;margin:22px auto 60px;padding:30px 36px;background:#fff;border:1px solid #d9e0ea;border-radius:12px;box-shadow:0 2px 10px rgba(20,40,80,.05);}
+.md-body{font-size:15px;line-height:1.85;min-width:0;}
+.md-body h1{font-size:22px;font-weight:700;margin:20px 0 12px;}
+.md-body h2{font-size:18px;font-weight:700;margin:18px 0 10px;padding-bottom:5px;border-bottom:1px solid #e4e9f0;}
+.md-body h3{font-size:16px;font-weight:700;margin:15px 0 8px;}
+.md-body h4,.md-body h5,.md-body h6{font-size:14.5px;font-weight:700;margin:12px 0 6px;}
+.md-body p{margin:9px 0;}
+.md-body ul,.md-body ol{margin:9px 0;padding-left:26px;}
+.md-body li{margin:5px 0;}
+.md-body table{border-collapse:collapse;width:100%;table-layout:fixed;margin:13px 0;font-size:13.5px;word-break:break-word;overflow-wrap:anywhere;}
+.md-body th,.md-body td{border:1px solid #cfd8e3;padding:7px 10px;text-align:left;vertical-align:top;word-break:break-word;overflow-wrap:anywhere;}
+.md-body th{background:#f2f5fa;font-weight:600;}
+.md-body code{background:#eef1f6;padding:1px 6px;border-radius:4px;font-size:13px;}
+.md-body pre{white-space:pre-wrap;word-break:break-word;background:#f7f8fa;padding:12px 14px;border-radius:8px;font-size:12.8px;overflow:auto;}
+.md-body pre code{background:transparent;padding:0;}
+.md-body blockquote{border-left:3px solid #2f6fed;margin:12px 0;padding:2px 0 2px 14px;color:#555;background:#f7f9fd;}
+.md-body a{color:#2f6fed;}
+.md-body hr{border:0;border-top:1px solid #d9e0ea;margin:16px 0;}
+.md-body img{max-width:100%;}
+.raw{white-space:pre-wrap;word-break:break-word;font:13px/1.75 Consolas,monospace;background:#f7f8fa;padding:14px 16px;border-radius:8px;}
+.err{color:#a32d2d;padding:30px;text-align:center;}
+@media print{
+  .top{position:static;}
+  body{background:#fff;}
+  .wrap{box-shadow:none;border:0;margin:0;max-width:none;}
+  .top .ops{display:none;}
+}
+@media (max-width:720px){.wrap{margin:12px;padding:18px 15px;border-radius:9px;}}
+</style>
+</head>
+<body>
+<div class="top">
+  <span class="fname" id="fname">…</span>
+  <span class="note">HTML 审阅版 · 确认不用改后，再让 AI 转 Word / 飞书文档等格式</span>
+  <span class="ops">
+    <button class="btn ghost" onclick="window.print()">打印 / 存 PDF</button>
+    <button class="btn" onclick="window.close()">关闭</button>
+  </span>
+</div>
+<div class="wrap"><div class="md-body" id="body">加载中…</div></div>
+<script>
+function mdEsc(s){return String(s==null?"":s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");}
+function mdFmt(t){
+  return t.replace(/\*\*([^*]+)\*\*/g,"<strong>$1</strong>")
+     .replace(/(^|[^*\w])\*([^*\n]+)\*/g,"$1<em>$2</em>")
+     .replace(/~~([^~]+)~~/g,"<del>$1</del>")
+     .replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g,(m,x,u)=>`<a href="${u}" target="_blank" rel="noopener">${x}</a>`);
+}
+function mdInline(s){
+  const parts=mdEsc(s).split("`");
+  let out="";
+  for(let k=0;k<parts.length;k++) out+=(k%2===0)?mdFmt(parts[k]):"<code>"+parts[k]+"</code>";
+  return out;
+}
+function mdRender(src){
+  const lines=String(src==null?"":src).replace(/\r\n?/g,"\n").split("\n");
+  const out=[]; let i=0;
+  const cells=l=>l.trim().replace(/^\|/,"").replace(/\|$/,"").split("|").map(c=>c.trim());
+  const isSep=l=>/^\s*\|?(\s*:?-+:?\s*\|)+\s*:?-+:?\s*\|?\s*$/.test(l);
+  const isBlock=l=>/^(#{1,6}\s|```|\s*\|)/.test(l)||/^\s*([-*+]\s|\d+[.、)]\s|>)/.test(l)||/^(-{3,}|\*{3,}|_{3,})\s*$/.test(l);
+  while(i<lines.length){
+    const l=lines[i];
+    if(/^```/.test(l)){
+      let j=i+1; const buf=[];
+      while(j<lines.length&&!/^```/.test(lines[j])){buf.push(lines[j]);j++;}
+      out.push("<pre><code>"+mdEsc(buf.join("\n"))+"</code></pre>"); i=j+1; continue;
+    }
+    let m=l.match(/^(#{1,6})\s+(.*)$/);
+    if(m){ out.push(`<h${m[1].length}>${mdInline(m[2])}</h${m[1].length}>`); i++; continue; }
+    if(/^(-{3,}|\*{3,}|_{3,})\s*$/.test(l)){ out.push("<hr>"); i++; continue; }
+    if(/^\s*\|/.test(l)&&i+1<lines.length&&isSep(lines[i+1])){
+      const head=cells(l); i+=2; const rows=[];
+      while(i<lines.length&&/^\s*\|/.test(lines[i])&&!isSep(lines[i])){ rows.push(cells(lines[i])); i++; }
+      out.push("<table><thead><tr>"+head.map(c=>`<th>${mdInline(c)}</th>`).join("")+"</tr></thead><tbody>"
+        +rows.map(r=>"<tr>"+head.map((_,k)=>`<td>${mdInline(r[k]||"")}</td>`).join("")+"</tr>").join("")
+        +"</tbody></table>");
+      continue;
+    }
+    if(/^\s*[-*+]\s+/.test(l)){
+      // 2026-11-08：支持缩进嵌套（会议纪要「讨论：」下面是子条目）。
+      // 原先把缩进行也拍平成同级 li，读起来像丢了一层。
+      const items=[];
+      while(i<lines.length&&/^\s*[-*+]\s+/.test(lines[i])){
+        items.push({ind:/^(\s*)/.exec(lines[i])[1].length,
+                    txt:lines[i].replace(/^\s*[-*+]\s+/,"")});
+        i++;
+      }
+      let html="", depth=1;   // 最外层 <ul> 由下面拼上，depth 从 1 起
+      for(const it of items){
+        const lv=Math.min(Math.floor(it.ind/2),2)+1;   // 最多两层，防脏缩进炸开
+        while(lv>depth){ html+="<ul>"; depth++; }
+        while(lv<depth){ html+="</ul>"; depth--; }
+        html+=`<li>${mdInline(it.txt)}</li>`;
+      }
+      while(depth>0){ html+="</ul>"; depth--; }
+      out.push("<ul>"+html); continue;
+    }
+    if(/^\s*\d+[.、)]\s+/.test(l)){
+      const items=[];
+      while(i<lines.length&&/^\s*\d+[.、)]\s+/.test(lines[i])){ items.push(lines[i].replace(/^\s*\d+[.、)]\s+/,"")); i++; }
+      out.push("<ol>"+items.map(x=>`<li>${mdInline(x)}</li>`).join("")+"</ol>"); continue;
+    }
+    if(/^\s*>\s?/.test(l)){
+      const buf=[];
+      while(i<lines.length&&/^\s*>\s?/.test(lines[i])){ buf.push(lines[i].replace(/^\s*>\s?/,"")); i++; }
+      out.push("<blockquote>"+mdRender(buf.join("\n"))+"</blockquote>"); continue;
+    }
+    if(!l.trim()){ i++; continue; }
+    const buf=[l]; i++;
+    while(i<lines.length&&lines[i].trim()&&!isBlock(lines[i])){ buf.push(lines[i]); i++; }
+    out.push("<p>"+buf.map(mdInline).join("<br>")+"</p>");
+  }
+  return out.join("\n");
+}
+const q=new URLSearchParams(location.search);
+const rid=q.get("id")||"", fname=q.get("file")||"";
+document.getElementById("fname").textContent=fname||"（未指定文件）";
+document.title=(fname?fname+" · ":"")+"HTML 审阅版";
+if(!rid||!fname){
+  document.getElementById("body").innerHTML='<div class="err">链接参数不全：需要 ?id=需求编号&file=文件名</div>';
+}else{
+  fetch("/api/req_file?id="+encodeURIComponent(rid)+"&file="+encodeURIComponent(fname))
+    .then(r=>r.json()).then(j=>{
+      if(!j.ok){ document.getElementById("body").innerHTML='<div class="err">加载失败：'+mdEsc(j.error||"未知错误")+'</div>'; return; }
+      const el=document.getElementById("body");
+      if(/\.(md|markdown)$/i.test(j.name||fname)) el.innerHTML=mdRender(j.content);
+      else if(/\.(txt|csv|json|ps1|py|js|css)$/i.test(j.name||fname)) el.innerHTML='<div class="raw">'+mdEsc(j.content)+'</div>';
+      else el.innerHTML='<div class="raw">'+mdEsc(j.content)+'</div>';
+    })
+    .catch(e=>{ document.getElementById("body").innerHTML='<div class="err">加载失败：'+mdEsc(e.message)+'</div>'; });
+}
+</script>
+</body>
+</html>
