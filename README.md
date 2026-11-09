@@ -40,12 +40,12 @@ ai-workbench-local/
     ├── material_*.py / meeting_minutes.py / audio_dedup.py 等  素材处理
     ├── 启动心跳.bat             一键起 watcher
     ├── config.example.json     → 复制成 config.json，填自己的密钥
-    └── tests/                  16 套回归测试（unittest）
+    └── tests/                  13 套回归测试（unittest）
 ```
 
 ## 仓库里没有什么，为什么
 
-- **5 把真密钥**：智谱 API key、阿里云百炼转写 key、飞书 `app_id` / `app_secret` / `webhook`、WeKnora `apikey`。全部换成 `*.example.json` 里的空值。
+- **6 处真密钥**：`pipeline/config.json` 的智谱 API key、百炼转写 key、飞书 `app_id` / `app_secret` / `webhook`，以及 `pipeline_config.json` 的 WeKnora `apikey`。全部换成 `*.example.json` 里的空值。
 - **业务数据**：`data.json`（项目/任务）、`pending_review.json`（待阅台账、核实问答）、需求会话档案、录音与转写稿（原目录 584MB）、聊天记录、台账 jsonl。全部由 `.gitignore` 挡掉。
 - **交接文档 `CURRENT_PROGRESS.md`**：含内部业务流水、人员、飞书应用 URL，未上传。
 - **备份 `.bak`、日志、截图、录音**：体积大且没有版本价值。
