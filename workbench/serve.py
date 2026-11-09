@@ -477,6 +477,10 @@ def read_running():
             it["started_at"], it["started_ts"] = str(raw), dt.timestamp()
         if not it["redo_note"]:
             it["redo_note"] = str(x.get("redo_note") or "")[:120]
+        # 2026-11-09：重做时按批阅意见换的执行器，执行中页卡也要看得见
+        if x.get("redo_executor_note"):
+            it["redo_note"] = ((it.get("redo_note") or "") + " ｜ "
+                               + str(x["redo_executor_note"]))[:240]
 
     # ③ 运行台账：worker 的心跳牌子
     if os.path.isdir(run_dir):

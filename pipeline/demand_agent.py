@@ -166,6 +166,47 @@ EXECUTOR_LABELS = {
     "workbuddy": "内置 AI（WorkBuddy）",
 }
 
+# ---------- 2026-11-09 老黄：批阅意见里点名「换谁重做」 ----------
+# 以前「请你用 Codex 重新做吧」只被当成改内容的意见拼进 prompt，
+# executor 仍沿用会话档案里的旧值（DSH → DSH），点重做等于白点。
+# 这里在派活前把「换谁做」解析出来；工作台 / 飞书 / Claw 三条通道共用。
+EXEC_ALIASES = [
+    ("workbuddy", r"workbuddy|内置\s*ai|内置模型|内置助手|内置\s*出稿"),
+    ("codex", r"codex"),
+    ("dsh", r"dsh|deepseek(?:\s*cli|\s*coding)?|d\s*sh"),
+]
+_ASSIGN_VERB = (r"(?:改用|换成|换到|改由|改派|指定|交给|派给|切到|切回|"
+                r"请用|请让|请交|让|用|由|要|调)")
+_ASSIGN_NEG = r"(?:不要再用|不用再|不要|不用|不许|别再|别|不再|不)"
+# 目标后面必须跟重做动作或句读边界，避免「Codex 写的那段不对」被误判成指派
+_ASSIGN_TAIL = (r"\s*(?:重做|重新|再做|做一遍|生成|执行|产出|跑一遍|"
+                r"来做|去做|来写|去写|吧|了|，|,|。|！|!|\.|\)|）|$)")
+
+
+def parse_redo_executor(text):
+    """从批阅意见里找「让谁重做」。只认明确指派，提到名字不算换人。
+
+    返回 (executor 或 None, 命中的原文片段)。否定句（别用 DSH）只排除、
+    不擅自猜另一个执行器；多个候选取最先出现的非否定项。
+    """
+    t = str(text or "")
+    low = t.lower()
+    hits = []
+    for exe, alias in EXEC_ALIASES:
+        for m in re.finditer(alias, low, re.I):
+            left = low[max(0, m.start() - 16):m.start()]
+            right = low[m.end():m.end() + 16]
+            verb = re.search(_ASSIGN_VERB + r"\s*$", left)
+            if not verb or not re.match(_ASSIGN_TAIL, right):
+                continue
+            neg = re.search(_ASSIGN_NEG + r"\s*$", left[:verb.start()])
+            hits.append((m.start(), exe, bool(neg),
+                         t[max(0, m.start() - 8):m.end() + 10].strip()))
+    for _, exe, neg, snippet in sorted(hits):
+        if not neg:
+            return exe, snippet
+    return None, ""
+
 
 def executor_of(s):
     """会话实际由谁执行；老档案没记 executor 时按兜底标记推断。"""
@@ -648,6 +689,10 @@ def _sync_workbench(s, kind, output_files=None):
         # 记到卡上，否则页面上连作者都看不到，身份自然对不上。
         entry["executor"] = executor_of(s)
         entry["executor_label"] = executor_label(s)
+        # 2026-11-09：换没换执行器要写在新卡上，老黄一眼能看到「说了有没有用」
+        entry["redo_executor_note"] = s.get("redo_executor_note") or ""
+        entry["redo_executor_from"] = s.get("redo_executor_from") or ""
+        entry["redo_executor_to"] = s.get("redo_executor_to") or ""
         entry["generated_at"] = _now()
         # 2026-11-09：重做完成后推回来的卡要能一眼认出是「新产出」，
         # 否则老黄会以为刚点的重做没生效、旧卡还赖在待阅队列里。
@@ -727,6 +772,8 @@ def _close_workbench(s, result, note=""):
                 x["status"] = result
                 if result == "redoing":
                     x["redo_started_at"] = _now()
+                    x["redo_executor_note"] = s.get("redo_executor_note") or ""
+                    x["redo_executor_to"] = s.get("redo_executor_to") or ""
                 x["review"] = {"action": result, "at": _now(),
                                "reason": note if result == "rejected" else "",
                                "note": note if result != "rejected" else ""}
@@ -1264,6 +1311,22 @@ CODEX_JS = r"D://Codex CLI//node_modules//@openai//codex//bin//codex.js"
 
 
 DSH_BIN = r"D:\DSH\node_modules\@deepseek-ai\dsh\lib\bin.js"
+
+
+def executor_available(executor):
+    """指定执行器在本机是否真能干活；不能就别切，明说，不静默回退。
+
+    _exec_cmd 有个历史行为：dsh 不存在时会悄悄退回 codex。若在这里不拦，
+    老黄点名「用 DSH」会看到卡上写 DSH、实际却是 Codex 干的。
+    """
+    e = str(executor or "").lower()
+    if e == "workbuddy":
+        return True
+    if e == "dsh":
+        return os.path.exists(DSH_BIN)
+    if e == "codex":
+        return os.path.exists(CODEX_JS) or bool(_find_cli()[1])
+    return False
 
 
 def _exec_cmd(prompt, executor="codex"):
@@ -1834,12 +1897,39 @@ def apply_feedback(req_id, opinion, final_ok=False):
     s["status"] = "executing"
     s["redo_opinion"] = text
     s["redo_at"] = _now()
+    # 2026-11-09 老黄：意见里点名「用 Codex 重做」必须真的换执行器。
+    # 以前这句话只进 prompt，executor 沿用旧值，DSH 做的还是 DSH 做。
+    old_exec = executor_of(s) or "codex"
+    target, snippet = parse_redo_executor(text)
+    switch_note = ""
+    if target and target != old_exec:
+        if executor_available(target):
+            s["executor"] = target
+            if target != "workbuddy":
+                # 不清掉的话 _redo_sync 会走内置出稿分支，换了也白换
+                s.pop("workbuddy_fallback", None)
+            switch_note = (f"按你的批阅意见，本次重做改由 {EXECUTOR_LABELS[target]} 执行"
+                           f"（原来是 {EXECUTOR_LABELS.get(old_exec, old_exec)}）")
+            watcher.log(f"{req_id} 重做换执行器 {old_exec} → {target}；意见片段：{snippet}")
+        else:
+            switch_note = (f"你要求用 {EXECUTOR_LABELS[target]} 重做，但本机没装这个执行器，"
+                           f"本次仍由 {EXECUTOR_LABELS.get(old_exec, old_exec)} 执行")
+            watcher.log(f"{req_id} 指定执行器 {target} 不可用，保持 {old_exec}")
+    elif target:
+        switch_note = f"按你的批阅意见，本次重做仍由 {EXECUTOR_LABELS[target]} 执行"
+    s["redo_executor_from"] = old_exec
+    s["redo_executor_to"] = executor_of(s) or old_exec
+    s["redo_executor_note"] = switch_note
+    s["redo_executor_at"] = _now()
     _save(s)
     # 2026-11-09 老黄：点「重做」后旧卡必须立刻退出待阅队列。工作台和飞书
     # 两条通道统一在这里销卡，别只改调用点；否则重做完成后 _sync_workbench
     # upsert 回同一张旧卡，旧评审意见还挂着，看起来就像「重做没生效」。
     _close_workbench(s, "redoing", text)
-    watcher.feishu_push(f"{req_id} 已收到批阅意见，按意见重做中（完成再推送）")
+    push = f"{req_id} 已收到批阅意见，按意见重做中"
+    if switch_note:
+        push += f"（{switch_note}）"
+    watcher.feishu_push(push + "，完成再推送")
     if (s.get("executor") != "workbuddy" and not s.get("workbuddy_fallback")
             and not _exec_cmd(build_exec_prompt(s), s.get("executor", "codex"))):
         watcher.feishu_push(f"{req_id} 未找到执行 CLI，意见已记录在会话档案")

@@ -1697,8 +1697,11 @@ function pendReqCard(it){
       <span>✍️ 写这份产出：<b>${exLabel}</b></span>
       <span>${sameWb?"💬 核实细节：<b>同一个内置 AI</b> 回答":"💬 核实细节：<b>内置核实助手</b> 回答，只照文档原文说，不是上面那位"}</span>
     </div>`;
+    // 2026-11-09：重做时按批阅意见换没换执行器，必须写在新卡上，别再「说了没用」
+    const redoExecHtml=it.redo_executor_note
+      ?`<div class="wb-from-ask" style="word-break:break-word;overflow-wrap:anywhere">🔁 ${esc(String(it.redo_executor_note))}</div>`:"";
     body=`<div class="pend-ask-tip" style="margin-bottom:8px;${noOut?"color:#a32d2d;background:#fdecec;border-color:#f2c4c4;":""}">${outTip}</div>`
-      +whoHtml+spec+`<div class="pend-out" id="out_${esc(it.id)}">产出加载中…</div>`;
+      +whoHtml+redoExecHtml+spec+`<div class="pend-out" id="out_${esc(it.id)}">产出加载中…</div>`;
   }else if(ask){
     const b=it.material_brief||{};
     const outline=b.outline||[], pts=b.read_points||[], ev=b.ask_evidence||[];
@@ -2358,7 +2361,7 @@ document.addEventListener("click",e=>{
         okText:"确认归档"},note=>{ pendSubmit(id,"approve",{kind,note},btn); });
     }else{
       openNote({title:"批阅意见（转给 AI 重做）",
-        hint:"写清楚哪里不合格、要改成什么样，会作为重做指令交给 AI。",
+        hint:"写清楚哪里不合格、要改成什么样，会作为重做指令交给 AI。想换个人做？直接在意见里写「用 Codex 重做」「改用内置 AI」「让 DSH 重新做」，系统会照你说的派；不写就仍由原来那位重做。",
         okText:"提交意见"},reason=>{
         pendSubmit(id,"reject",{kind,reason:reason||"需重做"},btn);
       });
