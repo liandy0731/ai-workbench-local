@@ -130,13 +130,20 @@ TRANSCRIPT_DIR = os.path.join(BASE, "_转写缓存")  # 转写稿缓存：LLM �
 # 火山官方文档（docs.volcengine.com/docs/6561/2606791）：submit 的 audio.url 是必选，
 # 只接受公网可访问的音频地址。实测百炼临时 OSS 上传后是 private（公网 GET 403），
 # 不能拿来当中转；把内部会议录音传第三方临时文件床更是不允许的。
-# 因此先走 audio.data 本地 base64 直传（社区实测路径，官方接口文档未列，待真 key 复验）；
-# 服务端不接受或文件过大 → 抛 VolcNeedsPublicUrl → 自动回退百炼，日志写明原因。
+# 因此走 audio.data 本地 base64 直传：官方文档虽只列 url，但 2026-11-10 15:08 用真 key
+# 实测接口接受（2.26MB 会议录音 10.7 秒出稿），不必上 TOS、不必公网地址。
+# 只有「服务端拒绝」或「压完仍超 VOLC_INLINE_HARD_MB」才抛 VolcNeedsPublicUrl 回退百炼。
 VOLC_ASR_SUBMIT = "https://openspeech.bytedance.com/api/v3/auc/bigmodel/submit"
 VOLC_ASR_QUERY = "https://openspeech.bytedance.com/api/v3/auc/bigmodel/query"
 VOLC_ASR_RESOURCE = "volc.seedasr.auc"
 VOLC_INLINE_MAX_MB = 24       # 原文件超过就先用 ffmpeg 压成 32k 单声道 mp3
-VOLC_INLINE_HARD_MB = 40      # 压缩后仍超过就放弃直传，交给回退通道
+# 压缩后的硬上限（2026-11-10 15:1x 实测上调 40 → 90）：
+#   火山官方对录音文件识别的限制是「文件 ≤512MB、时长 ≤5 小时」，不是 40MB；
+#   之前 40MB 是自己的保守猜测。实测 45MB / 100MB 的 base64 请求体都直接返回
+#   20000000 OK（100MB 体 7.5 秒传完），服务端不卡 body 大小。
+#   32k 单声道 mp3 实测约 14MB/小时（11.7 分钟 2.7MB），90MB ≈ 6.4 小时，
+#   已超过火山 5 小时的时长上限 —— 也就是「只要火山肯收，我们就能直传」，不必回退百炼。
+VOLC_INLINE_HARD_MB = 90      # 压缩后仍超过（≈6 小时音频）才放弃直传，交给回退通道
 VOLC_SUPPORTED_FMT = ("wav", "mp3", "ogg", "spx", "amr", "aac", "m4a")
 
 
@@ -498,10 +505,11 @@ def _cleanup_tmp(path):
 def _volc_prepare_audio(path):
     """本地录音 → (audio 请求体, 临时文件路径或 None)。
 
-    官方 submit 文档只列了 audio.url（公网地址）；这里试的是社区实测的
-    audio.data（base64 直传）：文件不出本机、不需要额外对象存储凭据。
-    ⚠️ 该字段未写进官方接口文档，必须等真 key 用一份真实录音复验；
-    服务端不认就抛 VolcNeedsPublicUrl，交给百炼回退，不吞件。
+    官方 submit 文档只列了 audio.url（公网地址）；这里用的是 audio.data（base64 直传）：
+    文件不出本机、不需要额外对象存储凭据。2026-11-10 15:08 真 key 实测可用
+    （2.26MB 会议录音 10.7 秒出 995 字），45MB / 100MB 请求体也都能提交成功。
+    只有服务端不认、ffmpeg 不可用、或压完仍超 VOLC_INLINE_HARD_MB 才抛
+    VolcNeedsPublicUrl，交给百炼回退，不吞件。
     """
     import base64
     import tempfile
