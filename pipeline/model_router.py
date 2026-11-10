@@ -41,7 +41,7 @@ CONFIG = os.path.join(BASE, "config.json")
 LOG = os.path.join(BASE, "watcher.log")
 # 2026-11-10 14:2x 老黄明确：「DeepSeek 的 key 我重新写一个给你，不要用电竞化酒店改造的 key」。
 # 因此彻底移除过去「留空自动读别的项目配置文件」的回退。
-# deepseek_api_key 是分析员唯一密钥来源；留空只降级到智谱并在日志写明，绝不读别的项目文件。
+# deepseek_api_key 是分析员唯一密钥来源；留空只降级到百炼并在日志写明，绝不读别的项目文件。
 
 PLATFORMS = {
     "deepseek": {

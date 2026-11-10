@@ -79,29 +79,26 @@ RAW_ARCHIVED = "_已归档"
 # 已处理内容指纹库：按内容 md5 去重，助理重组目录/重复导出都不会二次登记
 STATE = os.path.join(BASE, "processed_hashes.json")
 
-# 模型配置：优先读同目录 config.json（老黄自己填的 key，如 glm-5.3-flash）；
-# 留空则回退到电竞酒店项目 config.json 的 DeepSeek 官方 key（动态读取，那边充值即生效）。
+# 模型配置：只从同目录 config.json 读。老黄 2026-11-10 14:2x 明确
+# 「DeepSeek 的 key 我重新写一个，不要用电竞化酒店改造的 key」，
+# 所以这里原有的跨项目备用 key 回退已彻底删除。
+# 实际大模型调用现在全部走 model_router（四角色路由）；本函数只给分析报告
+# 显示「模型」字段用，读不到配置就如实写「未配置」，不抛错打断写报告。
 # 注：token.youtaihua.com 中转两把 key 均已欠费（insufficient_balance），2026-10-30 实测
 _API_CFG = os.path.join(BASE, "config.json")
-_FALLBACK_CFG = r"D:\WorkBuddy\电竞化酒店改造\config.json"
-_FALLBACK_URL = "https://api.deepseek.com/v1/chat/completions"
-_FALLBACK_MODEL = "deepseek-chat"
 
 
 def load_model_config():
-    """返回 (api_url, api_key, model, 来源说明)"""
+    """返回 (api_url, api_key, model, 来源说明)。只供报告显示，不承担密钥下发。"""
     try:
         with open(_API_CFG, encoding="utf-8") as f:
             cfg = json.load(f)
         if cfg.get("api_key"):
-            return cfg["api_url"], cfg["api_key"], cfg["model"], "config.json（老黄自配）"
+            return (cfg.get("api_url") or "", cfg["api_key"],
+                    cfg.get("model") or "", "config.json（老黄自配）")
     except Exception as e:
-        log(f"读取 {_API_CFG} 失败，回退备用 key：{e}")
-    try:
-        with open(_FALLBACK_CFG, encoding="utf-8") as f:
-            return _FALLBACK_URL, json.load(f)["llm_api_key"], _FALLBACK_MODEL, "电竞酒店 config.json（DeepSeek 官方）"
-    except Exception as e:
-        raise RuntimeError(f"备用 key 也读取失败（{_FALLBACK_CFG}）：{e}")
+        log(f"读取 {_API_CFG} 失败：{e}")
+    return "", "", "未配置", "config.json 读取失败或缺少 api_key"
 
 CHECK_INTERVAL = 300  # 心跳间隔（秒），老黄定的 5 分钟，可改小
 SUPPORTED_EXT = (
@@ -775,7 +772,8 @@ def write_analysis(j, src_name, registered, err=""):
     lines = [
         f"# 需求分析 · {stem}",
         "",
-        f"**分析时间**：{ts}　**来源**：{src_name}　**模型**：{load_model_config()[2]}",
+        f"**分析时间**：{ts}　**来源**：{src_name}　"
+        f"**模型**：{model_router.model_name('analyst') or '未配置'}",
         "",
         "## 超哥要老黄干啥",
         j.get("requirement", "（未识别出明确需求）"),

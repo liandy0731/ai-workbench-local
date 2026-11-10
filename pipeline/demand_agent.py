@@ -103,7 +103,7 @@ def write_material_files(s, out_dir):
 
 
 sys.path.insert(0, BASE)
-import watcher  # 复用 feishu_push / notify / load_model_config / log
+import watcher  # 复用 feishu_push / notify / log（模型调用走 model_router）
 
 
 def _now():
@@ -1669,7 +1669,8 @@ def self_review(s):
                  + "\n".join(f"- {x}" for x in prev_issues[-12:])
                  + "\n已修正的不要再列为问题；只有仍未修正或本轮新出现的才写进 issues。")
     try:
-        # 评审员：Kimi K2.6（长文档、可关思考）。key 没填时 router 自动降级到智谱。
+        # 评审员：Kimi K3.1 Pro（思考常开，router 用 reasoning_effort=low 压低）。
+        # key 没填时 router 自动降级到百炼 qwen3.8-flash 并在日志写明。
         with llm_role("reviewer"):
             j = _extract_json(_llm(system, user))
     except Exception as e:

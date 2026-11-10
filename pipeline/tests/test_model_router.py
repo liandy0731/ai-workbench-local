@@ -113,8 +113,18 @@ mrsrc = next((io.open(p, encoding="utf-8").read()
                        os.path.join(BASE, "..", "model_router.py"))
              if os.path.exists(p)), "")
 ok("DEEPSEEK_FALLBACK_CFG" not in mrsrc, "旧的回退常量已彻底删除")
-ok("电竞化酒店改造\\config.json" not in mrsrc, "源码不再引用那份旧配置文件")
+ok("电竞化酒店改造\\config.json" not in mrsrc, "router 不再引用那份旧配置文件")
 ok('get("llm_api_key")' not in mrsrc, "不再从别的项目 config 取 llm_api_key")
+wsrc_early = next((io.open(p, encoding="utf-8").read()
+                    for p in (os.path.join(BASE, "watcher.py"),
+                              os.path.join(BASE, "..", "watcher.py"))
+                    if os.path.exists(p)), "")
+ok("_FALLBACK_CFG" not in wsrc_early and
+   "电竞化酒店改造\\config.json" not in wsrc_early,
+   "watcher 里另一处跨项目备用 key 回退也已删除")
+ok('get("llm_api_key")' not in wsrc_early, "watcher 也不再从别的项目取 llm_api_key")
+ok("model_router.model_name('analyst')" in wsrc_early,
+   "分析报告的模型名改由四角色路由提供，不再显示旧主模型")
 s = mr.resolve("analyst", cfg=fake_cfg(deepseek_api_key=""))
 ok(s["degraded"] is True and s["platform"] == "bailian",
    "留空只降级到百炼，链路不断")
