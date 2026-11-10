@@ -120,14 +120,31 @@ CONTEXT_CHARS = 3000  # 喂给模型的上下文摘要最大字符数
 LOCK_PORT = 47823  # 单实例锁端口：双开会让同一条需求被分析两遍、推两条待审
 _LOCK_SOCK = None
 
-# ===== 录音转写（阿里云百炼 Paraformer，说话人分离）=====
-# key 配在 config.json 的 bailian_api_key（老黄自己填，脚本每轮重读）
-# 流程：本地文件 → getPolicy 拿上传凭证 → 传 OSS → oss:// 地址提交转写任务 → 轮询 → 下载结果 JSON
+# ===== 录音转写（主：火山 Seed-ASR 2.0；回退：阿里云百炼，都带说话人分离）=====
+# 主路径：火山豆包录音文件识别 2.0（0.8 元/小时），key 在 config.json 的 volcengine_asr_key。
+# 回退：阿里云百炼（火山 key 未填 / 火山失败时自动接管，绝不吞件），型号由 asr_model 指定。
+# 旧的百炼流程保留：getPolicy 拿上传凭证 → 传 OSS → oss:// 提交 → 轮询 → 下载结果 JSON。
 BAILIAN_BASE = "https://dashscope.aliyuncs.com/api/v1"
 ASR_MODEL = "paraformer-v2"   # 默认值；实际型号由 load_asr_model() 从 config.json 读
 ASR_POLL_INTERVAL = 10   # 轮询间隔（秒）
-ASR_TIMEOUT = 1800       # 转写超时（秒），5 小时录音百炼一般几分钟出结果，留足余量
+ASR_TIMEOUT = 1800       # 转写超时（秒），5 小时录音一般几分钟出结果，留足余量
 TRANSCRIPT_DIR = os.path.join(BASE, "_转写缓存")  # 转写稿缓存：LLM 分析失败重试时不重复计费转写
+
+# 火山官方文档（docs.volcengine.com/docs/6561/2606791）：submit 的 audio.url 是必选，
+# 只接受公网可访问的音频地址。实测百炼临时 OSS 上传后是 private（公网 GET 403），
+# 不能拿来当中转；把内部会议录音传第三方临时文件床更是不允许的。
+# 因此先走 audio.data 本地 base64 直传（社区实测路径，官方接口文档未列，待真 key 复验）；
+# 服务端不接受或文件过大 → 抛 VolcNeedsPublicUrl → 自动回退百炼，日志写明原因。
+VOLC_ASR_SUBMIT = "https://openspeech.bytedance.com/api/v3/auc/bigmodel/submit"
+VOLC_ASR_QUERY = "https://openspeech.bytedance.com/api/v3/auc/bigmodel/query"
+VOLC_ASR_RESOURCE = "volc.seedasr.auc"
+VOLC_INLINE_MAX_MB = 24       # 原文件超过就先用 ffmpeg 压成 32k 单声道 mp3
+VOLC_INLINE_HARD_MB = 40      # 压缩后仍超过就放弃直传，交给回退通道
+VOLC_SUPPORTED_FMT = ("wav", "mp3", "ogg", "spx", "amr", "aac", "m4a")
+
+
+class VolcNeedsPublicUrl(RuntimeError):
+    """这条本地录音无法直传火山，需要公网音频 URL（TOS 等），交给回退通道。"""
 # ========================================================
 
 # ===== 本地 OCR（离线，不联网）=====
@@ -281,11 +298,13 @@ def load_bailian_key():
 
 
 def load_asr_model():
-    """录音转写型号（2026-11-10 改成可配置）。
+    """百炼「回退通道」的转写型号（2026-11-10 改成可配置）。
 
-    config.json 的 asr_model 改一行就能切，不用动代码、不用重启：
-      paraformer-v2  老型号，最便宜（0.288 元/小时），准确率一般 ← 当前默认
-      fun-asr        新一代大模型 ASR，方言/专名/标点/数字明显更准（0.792 元/小时）
+    主路径已经换成火山 Seed-ASR 2.0（asr_provider=volcengine）；
+    只有火山 key 没填、或火山转写失败时才会走到这里。
+    config.json 的 asr_model 改一行就能切，不用动代码：
+      paraformer-v2  老型号，0.288 元/小时，准确率一般
+      fun-asr        新一代大模型 ASR，0.792 元/小时 ← 当前回退配置
     两个型号共用同一个百炼异步转写接口，说话人分离参数原样有效。
     """
     return model_router.asr_model()
@@ -432,6 +451,175 @@ def _transcript_to_text(data):
     return "\n".join(lines).strip()
 
 
+# ---------------- 火山豆包录音文件识别 2.0（Seed-ASR）----------------
+
+def load_asr_provider():
+    """录音转写主路径：volcengine（默认）或 bailian，config.json 一行可切。"""
+    return model_router.asr_provider()
+
+
+def load_volc_asr_cfg():
+    """读火山语音凭据。新版控制台一个 X-Api-Key；旧版两个值。缺则 None。
+    返回只在内存里用，绝不进日志、异常或返回值之外的地方。"""
+    try:
+        with open(_API_CFG, encoding="utf-8") as f:
+            cfg = json.load(f)
+    except Exception:
+        return None
+    key = (cfg.get("volcengine_asr_key") or "").strip()
+    app_id = (cfg.get("volcengine_asr_app_id") or "").strip()
+    access = (cfg.get("volcengine_asr_access_key") or "").strip()
+    if not key and not (app_id and access):
+        return None
+    return {"key": key, "app_id": app_id, "access": access}
+
+
+def _volc_headers(cfg, task_id, submit=True):
+    h = {
+        "X-Api-Resource-Id": VOLC_ASR_RESOURCE,
+        "X-Api-Request-Id": task_id,
+        "Content-Type": "application/json",
+    }
+    if submit:
+        h["X-Api-Sequence"] = "-1"   # 官方固定值
+    if cfg["key"]:
+        h["X-Api-Key"] = cfg["key"]
+    else:
+        h["X-Api-App-Key"] = cfg["app_id"]
+        h["X-Api-Access-Key"] = cfg["access"]
+    return h
+
+
+def _cleanup_tmp(path):
+    if path and os.path.exists(path):
+        try:
+            os.remove(path)
+        except OSError:
+            pass
+
+
+def _volc_prepare_audio(path):
+    """本地录音 → (audio 请求体, 临时文件路径或 None)。
+
+    官方 submit 文档只列了 audio.url（公网地址）；这里试的是社区实测的
+    audio.data（base64 直传）：文件不出本机、不需要额外对象存储凭据。
+    ⚠️ 该字段未写进官方接口文档，必须等真 key 用一份真实录音复验；
+    服务端不认就抛 VolcNeedsPublicUrl，交给百炼回退，不吞件。
+    """
+    import base64
+    import tempfile
+    fmt = os.path.splitext(path)[1].lstrip(".").lower()
+    if fmt not in VOLC_SUPPORTED_FMT:
+        fmt = "mp3"
+    src, tmp = path, None
+    if os.path.getsize(path) / 1048576 > VOLC_INLINE_MAX_MB:
+        tmp = os.path.join(tempfile.gettempdir(),
+                           "volcasr_" + os.path.splitext(os.path.basename(path))[0][:40]
+                           + ".mp3")
+        try:
+            p = subprocess.run(
+                ["ffmpeg", "-y", "-loglevel", "error", "-i", path,
+                 "-ac", "1", "-ar", "16000", "-b:a", "32k", tmp],
+                capture_output=True, timeout=600,
+            )
+        except Exception as e:
+            _cleanup_tmp(tmp)
+            raise VolcNeedsPublicUrl(f"大文件需要本机 ffmpeg 压缩，但转码不可用：{e}")
+        if p.returncode != 0 or not os.path.exists(tmp):
+            _cleanup_tmp(tmp)
+            raise VolcNeedsPublicUrl("大文件 ffmpeg 转码失败，需要公网音频 URL")
+        src, fmt = tmp, "mp3"
+    with open(src, "rb") as f:
+        raw = f.read()
+    if len(raw) / 1048576 > VOLC_INLINE_HARD_MB:
+        _cleanup_tmp(tmp)
+        raise VolcNeedsPublicUrl(
+            f"压缩后仍有 {len(raw) / 1048576:.1f}MB，超过直传上限，需要公网音频 URL")
+    return {"data": base64.b64encode(raw).decode("ascii"), "format": fmt}, tmp
+
+
+def _volc_transcribe(path, cfg):
+    """提交 + 轮询，返回火山结果 JSON。说话人分离按官方长会议推荐配 ssd_version=300。"""
+    import uuid
+    audio, tmp = _volc_prepare_audio(path)
+    task_id = str(uuid.uuid4())
+    body = {
+        "user": {"uid": "erkang-workbench"},
+        "audio": audio,
+        "request": {
+            "model_name": "bigmodel",
+            "enable_speaker_info": True,
+            "show_utterances": True,
+            "ssd_version": "300",
+            "enable_itn": True,
+            "enable_punc": True,
+            "enable_ddc": True,
+        },
+    }
+    try:
+        r = requests.post(VOLC_ASR_SUBMIT, headers=_volc_headers(cfg, task_id),
+                          json=body, timeout=180)
+        code = (r.headers.get("X-Api-Status-Code") or "").strip()
+        msg = (r.headers.get("X-Api-Message") or "").strip()
+        r.raise_for_status()
+        if code and code != "20000000":
+            if code in ("45000001", "45000151"):
+                raise VolcNeedsPublicUrl(
+                    "火山拒绝了本地直传（参数或格式不认），需要公网音频 URL")
+            raise RuntimeError(f"火山提交任务失败 code={code} msg={msg[:120]}")
+        log(f"火山转写任务已提交：{task_id}")
+        deadline = time.time() + ASR_TIMEOUT
+        while time.time() < deadline:
+            time.sleep(ASR_POLL_INTERVAL)
+            q = requests.post(VOLC_ASR_QUERY,
+                             headers=_volc_headers(cfg, task_id, submit=False),
+                             json={}, timeout=30)
+            qcode = (q.headers.get("X-Api-Status-Code") or "").strip()
+            qmsg = (q.headers.get("X-Api-Message") or "").strip()
+            q.raise_for_status()
+            if qcode == "20000000":
+                return q.json()
+            if qcode in ("20000001", "20000002"):
+                log(f"火山转写中 code={qcode}，{ASR_POLL_INTERVAL}s 后再查")
+                continue
+            raise RuntimeError(f"火山查询失败 code={qcode} msg={qmsg[:120]}")
+        raise RuntimeError(f"火山转写超时（{ASR_TIMEOUT}s）")
+    finally:
+        if tmp and os.path.exists(tmp):
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+
+
+def _volc_result_to_text(data):
+    """火山结果 JSON → 和百炼一致的「[mm:ss] 说话人N：」文本。
+    说话人编号是声纹聚类结果，不代表真实身份，由后续 LLM 结合内容判断。"""
+    result = data.get("result") or {}
+    if isinstance(result, list):          # 文档里 result 有时是 list，有时是 dict
+        result = result[0] if result else {}
+    utts = result.get("utterances") or []
+    lines, last_spk, buf, first_ms = [], None, [], 0
+    for u in utts:
+        add = u.get("additions") or {}
+        spk = add.get("speaker") or u.get("speaker") or u.get("speaker_id")
+        text = (u.get("text") or "").strip()
+        if not text:
+            continue
+        if spk != last_spk and buf:
+            lines.append(f"{_fmt_ms(first_ms)} 说话人{last_spk}：{''.join(buf)}")
+            buf = []
+        if not buf:
+            first_ms = u.get("start_time", 0)
+        last_spk = spk
+        buf.append(text)
+    if buf:
+        lines.append(f"{_fmt_ms(first_ms)} 说话人{last_spk}：{''.join(buf)}")
+    if not lines and result.get("text"):
+        return str(result["text"]).strip()
+    return "\n".join(lines).strip()
+
+
 def transcribe_audio(path):
     """音频/视频入口：转写并缓存。成功返回文本，失败返回 None（文件已移 _待人工 并弹窗）。
     缓存在 _转写缓存/<文件名>.md——LLM 分析失败文件回 inbox 重试时，不重复计费转写。"""
@@ -459,19 +647,40 @@ def transcribe_audio(path):
             return text
     except Exception as e:
         log(f"录音重发检查异常（不影响正常转写）：{name}｜{e}")
-    api_key = load_bailian_key()
-    if not api_key:
-        _move_manual(path, "百炼 key 未配置")
-        notify("录音待转写", f"{name}｜config.json 的 bailian_api_key 还没填，已移入 _待人工")
-        return None
+    provider = load_asr_provider()
+    bailian_key = load_bailian_key()
+    volc_cfg = load_volc_asr_cfg() if provider == "volcengine" else None
+    if provider == "volcengine" and not volc_cfg:
+        log("火山 ASR key 未配置 → 自动回退百炼；填 config.json 的 "
+            "volcengine_asr_key 后自动切回")
+        provider = "bailian"
     try:
-        data = _bailian_transcribe(path, api_key)
-        text = _transcript_to_text(data)
-        if not text:
-            raise RuntimeError("转写结果为空")
+        if provider == "volcengine":
+            try:
+                text = _volc_result_to_text(_volc_transcribe(path, volc_cfg))
+                if not text:
+                    raise RuntimeError("火山转写结果为空")
+                log(f"转写完成（火山 Seed-ASR 2.0）：{name} → {len(text)} 字")
+            except Exception as e:
+                if not bailian_key:
+                    raise
+                log(f"火山转写失败，自动回退百炼：{name}｜"
+                    f"{type(e).__name__}: {str(e)[:160]}")
+                text = _transcript_to_text(_bailian_transcribe(path, bailian_key))
+                if not text:
+                    raise RuntimeError("百炼回退转写结果为空")
+                log(f"回退百炼转写完成：{name} → {len(text)} 字")
+        else:
+            if not bailian_key:
+                _move_manual(path, "百炼 key 未配置")
+                notify("录音待转写", f"{name}｜config.json 的 bailian_api_key 还没填，已移入 _待人工")
+                return None
+            text = _transcript_to_text(_bailian_transcribe(path, bailian_key))
+            if not text:
+                raise RuntimeError("转写结果为空")
+            log(f"转写完成（百炼）：{name} → {len(text)} 字")
         with open(cache, "w", encoding="utf-8") as f:
             f.write(text)
-        log(f"转写完成：{name} → {len(text)} 字")
         return text
     except Exception as e:
         log(f"转写失败：{name}｜{e}")

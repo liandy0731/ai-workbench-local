@@ -1867,6 +1867,7 @@ def verify_detail(req_id, question, source="workbench"):
     # 出稿模型未记入档案，无法证明同源；保守按「不同」写，别再冒充同一个 AI
     same_ai = False
     answer_who = (f"内置核实助手（{model_name}），只依据文档原文回答；"
+                  "主模型余额不足时自动改用备用模型；"
                   f"不是写这份产出的 {ex_label}")
     rec = {"q": q, "a": answer, "at": _now(), "source": source,
            "files": names[:8], "executor": ex,
