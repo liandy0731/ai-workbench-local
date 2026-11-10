@@ -1692,10 +1692,9 @@ function pendReqCard(it){
       :`AI 已干完并自检。下面会直接告诉你「只读哪一份」，其它代码、测试记录已经收起来了，不用看。拿不准的地方先点「💬 核实细节」问清楚，卡不会消失；确认不用改后说一声，我再转 Word / 飞书文档等格式。对照当初的交付物/验收标准，满意就批阅通过，不满意写意见让它重做。`;
     // 身份透明（2026-11-09）：写产出的执行器 ≠ 回答「核实细节」的助手，先说清楚
     const exLabel=esc(it.executor_label||"未记录（老产出）");
-    const sameWb=it.executor==="workbuddy";
     const whoHtml=`<div class="pend-who">
       <span>✍️ 写这份产出：<b>${exLabel}</b></span>
-      <span>${sameWb?"💬 核实细节：<b>同一个内置 AI</b> 回答":"💬 核实细节：<b>内置核实助手</b> 回答，只照文档原文说，不是上面那位"}</span>
+      <span>💬 核实细节：<b>内置核实助手（独立模型）</b> 回答，只照文档原文说，不是写这份产出的那位</span>
     </div>`;
     // 2026-11-09：重做时按批阅意见换没换执行器，必须写在新卡上，别再「说了没用」
     const redoExecHtml=it.redo_executor_note

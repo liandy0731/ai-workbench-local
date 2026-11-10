@@ -147,14 +147,18 @@ try:
     ok(da.executor_label({"executor": "dsh"}) == "DSH", "DSH 友好名")
     ok(da.executor_label({}) == "未记录", "未知执行者不猜")
 
-    # 由内置 AI 写的产出，核实答复就是同一个 AI
+    # 2026-11-10 口径修正：内置出稿走 analysis_model（glm-4-plus），
+    # 核实答问显式走主模型（glm-5.3-flash）。即使 executor=workbuddy，
+    # 也不是同一个模型，别再说「就是写这份产出的内置 AI」。
     s_wb = write_session()
     s_wb["executor"] = "workbuddy"
     with io.open(os.path.join(SESS, RID + ".json"), "w", encoding="utf-8") as f:
         json.dump(s_wb, f, ensure_ascii=False, indent=1)
     rec_wb = da.verify_detail(RID, "这个数字出处在哪？")
-    ok(rec_wb["same_ai"] is True, "内置 AI 写的产出，核实由同一个 AI 回答")
-    ok("写这份产出的内置 AI" in rec_wb["answer_who"], "同一个 AI 时说清楚")
+    ok(rec_wb["same_ai"] is False,
+       "内置 AI 出稿与核实答问不同模型，不谎称同一个 AI")
+    ok("内置核实助手" in rec_wb["answer_who"], "答问身份写明是核实助手")
+    ok("不是写这份产出的" in rec_wb["answer_who"], "明确说不是出稿那位")
     # 这次只为验证身份文案，别污染后面「连续核实的累加计数」
     _d = read_pending()
     _d["items"][0]["verify_log"] = [x for x in _d["items"][0]["verify_log"]
@@ -258,7 +262,9 @@ try:
     ok('"answer_who"' in srv and '"executor_label"' in srv, "接口把回答者身份回给页面")
     ok("谁答的：" in wsrc, "飞书回答也写明谁答的")
     ok('class="pend-who"' in html and "写这份产出" in html, "卡上标明产出执行者")
-    ok("核实细节：<b>内置核实助手</b>" in html, "卡上标明核实助手不是执行者")
+    ok("核实细节：<b>内置核实助手（独立模型）</b>" in html,
+       "卡上标明核实助手用独立模型")
+    ok("同一个内置 AI" not in html, "不再说核实助手就是出稿那位")
     ok("answer_who" in html, "每条核实记录标明谁答的")
     ok("不是写这份产出的" in html, "弹窗说清不是作者本人在答")
     ok('entry["executor"] = executor_of(s)' in dsrc, "新卡写入执行者字段")

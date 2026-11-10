@@ -1464,6 +1464,8 @@ def build_exec_prompt(s):
         prompt += ("\n【老黄批阅时核实过的细节（重做请照此口径，别写回旧说法）】\n"
                    + "\n".join(f"- 问：{x.get('q', '')}\n  答：{str(x.get('a', ''))[:300]}"
                                for x in vlog))
+    # 2026-11-10：落笔边界放在最后，四条出稿路径口径一致
+    prompt += "\n" + meeting_minutes.FIDELITY_RULES
     return prompt
 
 
@@ -1502,6 +1504,7 @@ def run_workbuddy_exec(s, redo_note=""):
     is_minutes = s.get("route") == "minutes" or bool(s.get("minutes_spec"))
     if is_minutes:
         prompt += meeting_minutes.exec_instructions()
+    prompt += "\n" + meeting_minutes.FIDELITY_RULES
     if redo_note:
         prompt += f"\n\n上一轮产出被认为不合格，请按下面意见修正后完整重写：\n{redo_note}"
     text = (_llm(WORKBUDDY_EXEC_SYSTEM, prompt, timeout=600) or "").strip()
@@ -1523,7 +1526,8 @@ REVIEW_SYSTEM = """你是执行评审员。对照验收标准和【原始素材�
 - 素材提到 PDF/图片等附件但正文没读到时，产出把附件内容当已知事实写、未标「未核实」；
 - 关键结论在逐条原文里找不到出处，属于凭文件名、标题或常识推测。
 其余按验收标准逐条核对，产出与原文冲突也算不合格。
-只输出JSON：{"pass": true/false, "issues": ["具体问题"], "summary": "一句话"}"""
+只输出JSON：{"pass": true/false, "issues": ["具体问题"], "summary": "一句话"}""" \
+    + "\n" + meeting_minutes.FIDELITY_RULES
 
 
 def _list_outputs(out_dir):
@@ -1665,6 +1669,13 @@ def self_review(s):
     user = (f"【需求】{s['title']}\n【验收标准】{d.get('验收标准', '')}\n"
             + (f"【原始素材·用于核对每一条结论的出处】\n{raw}\n" if raw else "")
             + f"【执行产出】\n" + ("\n".join(files) or "（无产出文件）"))
+    # 2026-11-10：历轮被判问题带进本轮，逼着逐条复查旧毛病。
+    # 但明确「已修正的别再判」，否则评审员照抄旧 issues 会形成打回死循环。
+    prev_issues = list(s.get("review_issues_log") or [])
+    if prev_issues:
+        user += ("\n\n【历轮曾指出的问题·只用于核对是否已修正】\n"
+                 + "\n".join(f"- {x}" for x in prev_issues[-12:])
+                 + "\n已修正的不要再列为问题；只有仍未修正或本轮新出现的才写进 issues。")
     try:
         j = _extract_json(_llm(system, user))
     except Exception as e:
@@ -1681,7 +1692,7 @@ def self_review(s):
         s["status"] = "待批阅"
         _save(s)
         if j.get("pass"):
-            tag = "AI已干完并自检通过，等你批阅"
+            tag = "自检未发现明显问题，请你批阅"
             summary = f"评审员意见：{j.get('summary', '')}"
         else:
             tag = f"自批阅{MAX_SELF_REVIEW}轮未达标，转人工处理"
@@ -1703,19 +1714,27 @@ def self_review(s):
         return s
     # 不达标 → 带问题打回重做（workbuddy 路径或外部 CLI 不可用时用内置模型重写）
     issues = "；".join(j.get("issues", []))
+    # 2026-11-10：累积存档，别让每次重做都从零开始、同类错误反复犯
+    cur = [str(x).strip() for x in (j.get("issues") or []) if str(x).strip()]
+    hist = list(s.get("review_issues_log") or []) + cur
+    s["review_issues_log"] = hist[-30:]
+    _save(s)
+    all_issues = "\n".join(f"- {x}" for x in hist[-12:])
     watcher.log(f"{s['id']} 自批阅不达标（{s['self_review_round']}轮）：{issues[:80]}")
     use_wb = (s.get("executor") == "workbuddy" or s.get("workbuddy_fallback")
               or not _exec_cmd(build_exec_prompt(s), s.get("executor", "codex")))
     if use_wb:
         try:
-            run_workbuddy_exec(s, redo_note=issues)
+            run_workbuddy_exec(s, redo_note=all_issues)
             with open(os.path.join(out_dir, f"_执行日志_round{s['self_review_round']}.txt"),
                       "w", encoding="utf-8") as f:
                 f.write("workbuddy 带问题重写（外部 CLI 不可用或已兜底）\n")
         except Exception as e:
             watcher.log(f"{s['id']} workbuddy 重做失败：{e}")
         return self_review(s)
-    prompt = build_exec_prompt(s) + f"\n\n上一轮产出有如下问题，请修正：\n{issues}"
+    prompt = (build_exec_prompt(s)
+              + "\n\n【历轮被判问题·请逐条修正，别只改最后一轮】\n" + all_issues
+              + f"\n\n【本轮新增问题，优先修正】\n{issues}")
     try:
         r = subprocess.run(_exec_cmd(prompt, s.get("executor", "codex")),
                        capture_output=True, text=True, encoding="utf-8",
@@ -1845,15 +1864,16 @@ def verify_detail(req_id, question, source="workbench"):
             "请直接回答，不要开场白。")
     # 显式用主模型：_llm 默认会被 config.json 的 analysis_model（分析小模型）覆盖，
     # 那本来是给结构化 JSON 抽取用的，不该拿来答复老黄的核实提问。
-    # 用主模型 = 跟「内置 AI（workbuddy）出稿」同源；由 Codex/DSH 写的产出，
-    # 至少也是系统里同一个内置 AI 在答，身份在卡上写清楚，不含糊。
+    # 2026-11-10 修正口径：内置出稿（workbuddy）实际也走 analysis_model（glm-4-plus），
+    # 答问用的是主模型（glm-5.3-flash），两者不是同一个模型，别说成「同源」。
     answer = (_llm(VERIFY_SYSTEM, user, timeout=180,
                    model=cfg_model or None) or "").strip()
     if not answer:
         raise RuntimeError("模型这次没返回答复，稍后再问一次即可（产出和队列都没动）")
-    same_ai = (ex == "workbuddy")
-    answer_who = (f"就是写这份产出的内置 AI（{model_name}）" if same_ai
-                  else f"内置核实助手（{model_name}），不是写这份产出的 {ex_label}")
+    # 出稿模型未记入档案，无法证明同源；保守按「不同」写，别再冒充同一个 AI
+    same_ai = False
+    answer_who = (f"内置核实助手（{model_name}），只依据文档原文回答；"
+                  f"不是写这份产出的 {ex_label}")
     rec = {"q": q, "a": answer, "at": _now(), "source": source,
            "files": names[:8], "executor": ex,
            "executor_label": ex_label, "answer_model": model_name,
