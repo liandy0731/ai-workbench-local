@@ -17,10 +17,12 @@ import json
 import os
 import re
 import base64
+import contextvars
 import subprocess
 import sys
 import threading
 import time
+from contextlib import contextmanager
 from datetime import datetime
 
 import requests
@@ -28,6 +30,7 @@ import requests
 import material_brief
 import material_time
 import meeting_minutes
+import model_router
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 SESSION_DIR = os.path.join(BASE, "需求会话")
@@ -107,55 +110,42 @@ def _now():
     return datetime.now().strftime("%Y-%m-%d %H:%M")
 
 
+# ---------- 四角色模型路由（2026-11-10 老黄定） ----------
+# 用 contextvar 而不是给 _llm 加关键字参数：现有 15 套回归里大量把 _llm
+# 打桩成 lambda system, user, timeout=120，加参数会把这些测试全打炸。
+# 角色由调用处 with llm_role("writer"): 声明；打桩时作用域天然失效，互不影响。
+# 型号 / 接口 / 密钥 / 关思考写法全部收在 model_router.py，不散在四个函数里。
+_ROLE_CTX = contextvars.ContextVar("llm_role", default="analyst")
+
+
+@contextmanager
+def llm_role(role):
+    """声明这一段代码里的 _llm 用哪个角色的模型。"""
+    token = _ROLE_CTX.set(role)
+    try:
+        yield
+    finally:
+        _ROLE_CTX.reset(token)
+
+
 def _llm(system, user, timeout=120, model=None):
-    """模型调用。2026-11-07：从 300s 降到 120s + 一次重试。
+    """按角色调用大模型。
 
-    智谱接口偶发挂起（15:30 那次整整 300 秒才超时），批量录音时
-    同步调用会把一轮心跳堵死；现在分析已走独立进程，这里再缩短失败等待。
-
-    model：显式指定模型时跳过下面的「分析专用模型」替换（2026-11-09）。
-    核实细节这类要跟「内置 AI 出稿」保持同一口径的场合，必须用主模型。
+    model 显式传入时（核实细节）走核实员配置并覆盖型号，保留 11-10 的口径：
+    答问用主模型、不被分析模型替换。其余场合由 llm_role 声明的角色决定：
+    默认分析员（追问/需求稿），出稿是写手，自检是评审员。
+    重试与「思考吃掉输出」的报错统一收在 model_router.chat 里。
     """
-    api_url, api_key, cfg_model, _src = watcher.load_model_config()
-    if not model:
-        model = cfg_model
-        # 分析专用模型（2026-11-07）：glm-5.3-flash 是「始终思考」的推理模型，
-        # 长素材分析时思考链把输出预算吃光，content 为空、请求挂到超时（实测 300s 不返回）；
-        # 结构化 JSON 抽取换不推理的快模型，实测 3 秒出完整稿。主 model 不动。
-        try:
-            with open(os.path.join(BASE, "config.json"), encoding="utf-8") as f:
-                am = (json.load(f).get("analysis_model") or "").strip()
-            if am:
-                model = am
-        except Exception:
-            pass
-    last = None
-    for attempt in (1, 2):
-        try:
-            resp = requests.post(
-                api_url,
-                headers={"Authorization": f"Bearer {api_key}"},
-                json={"model": model, "temperature": 0.3,
-                      "messages": [{"role": "system", "content": system},
-                                   {"role": "user", "content": user}]},
-                timeout=timeout,
-            )
-            resp.raise_for_status()
-            return resp.json()["choices"][0]["message"]["content"]
-        except Exception as e:
-            last = e
-            watcher.log(f"模型调用第 {attempt} 次失败（{type(e).__name__}），"
-                        f"{'2秒后重试' if attempt == 1 else '放弃'}")
-            if attempt == 1:
-                time.sleep(2)
-    raise last
+    if model:
+        return model_router.chat("verifier", system, user, timeout=timeout,
+                                 model_override=model)
+    return model_router.chat(_ROLE_CTX.get(), system, user, timeout=timeout)
 
 
 def main_model_name():
-    """当前配置的「主模型」名。核实细节要用它，跟内置 AI 出稿保持同一口径。"""
+    """核实员当前用的模型名；核实细节显示给老黄看「谁在答」。"""
     try:
-        _u, _k, m, _s = watcher.load_model_config()
-        return (m or "").strip()
+        return (model_router.model_name("verifier") or "").strip()
     except Exception:
         return ""
 
@@ -1507,7 +1497,9 @@ def run_workbuddy_exec(s, redo_note=""):
     prompt += "\n" + meeting_minutes.FIDELITY_RULES
     if redo_note:
         prompt += f"\n\n上一轮产出被认为不合格，请按下面意见修正后完整重写：\n{redo_note}"
-    text = (_llm(WORKBUDDY_EXEC_SYSTEM, prompt, timeout=600) or "").strip()
+    # 写手：Qwen3.8-Max（中文长文稳、输出单价低），与评审员不同家族。
+    with llm_role("writer"):
+        text = (_llm(WORKBUDDY_EXEC_SYSTEM, prompt, timeout=600) or "").strip()
     if text.startswith("```"):
         text = re.sub(r"^```[A-Za-z]*\s*", "", text)
         text = re.sub(r"\s*```$", "", text).strip()
@@ -1677,7 +1669,9 @@ def self_review(s):
                  + "\n".join(f"- {x}" for x in prev_issues[-12:])
                  + "\n已修正的不要再列为问题；只有仍未修正或本轮新出现的才写进 issues。")
     try:
-        j = _extract_json(_llm(system, user))
+        # 评审员：Kimi K2.6（长文档、可关思考）。key 没填时 router 自动降级到智谱。
+        with llm_role("reviewer"):
+            j = _extract_json(_llm(system, user))
     except Exception as e:
         hint = ("；结构预检还发现：" + "；".join(hard_issues)[:120]) if hard_issues else ""
         watcher.feishu_push(f"{s['id']} 自批阅调用失败：{e}｜产出在 {out_dir}，等你人工批阅{hint}")

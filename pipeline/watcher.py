@@ -36,6 +36,8 @@ from datetime import datetime
 
 import requests
 
+import model_router
+
 # ===================== 配置 =====================
 BASE = os.path.dirname(os.path.abspath(__file__))
 INBOX = os.path.join(BASE, "inbox")
@@ -122,7 +124,7 @@ _LOCK_SOCK = None
 # key 配在 config.json 的 bailian_api_key（老黄自己填，脚本每轮重读）
 # 流程：本地文件 → getPolicy 拿上传凭证 → 传 OSS → oss:// 地址提交转写任务 → 轮询 → 下载结果 JSON
 BAILIAN_BASE = "https://dashscope.aliyuncs.com/api/v1"
-ASR_MODEL = "paraformer-v2"
+ASR_MODEL = "paraformer-v2"   # 默认值；实际型号由 load_asr_model() 从 config.json 读
 ASR_POLL_INTERVAL = 10   # 轮询间隔（秒）
 ASR_TIMEOUT = 1800       # 转写超时（秒），5 小时录音百炼一般几分钟出结果，留足余量
 TRANSCRIPT_DIR = os.path.join(BASE, "_转写缓存")  # 转写稿缓存：LLM 分析失败重试时不重复计费转写
@@ -278,6 +280,17 @@ def load_bailian_key():
         return ""
 
 
+def load_asr_model():
+    """录音转写型号（2026-11-10 改成可配置）。
+
+    config.json 的 asr_model 改一行就能切，不用动代码、不用重启：
+      paraformer-v2  老型号，最便宜（0.288 元/小时），准确率一般 ← 当前默认
+      fun-asr        新一代大模型 ASR，方言/专名/标点/数字明显更准（0.792 元/小时）
+    两个型号共用同一个百炼异步转写接口，说话人分离参数原样有效。
+    """
+    return model_router.asr_model()
+
+
 def _fmt_ms(ms):
     """毫秒 → [mm:ss]"""
     s = int(ms // 1000)
@@ -290,7 +303,7 @@ def _bailian_upload(path, api_key):
     # 1. 拿上传凭证
     r = requests.get(
         f"{BAILIAN_BASE}/uploads",
-        params={"action": "getPolicy", "model": ASR_MODEL},
+        params={"action": "getPolicy", "model": load_asr_model()},
         headers={"Authorization": f"Bearer {api_key}"},
         timeout=30,
     )
@@ -354,7 +367,7 @@ def _bailian_transcribe(path, api_key):
             "X-DashScope-OssResourceResolve": "enable",
         },
         json={
-            "model": ASR_MODEL,
+            "model": load_asr_model(),
             "input": {"file_urls": [oss_url]},
             "parameters": {
                 "diarization_enabled": True,      # 说话人分离
@@ -536,23 +549,11 @@ def ask_llm(content, src_name):
         f"【本次入库信息】\n来源文件：{src_name}\n入库时间："
         f"{datetime.now().strftime('%Y-%m-%d %H:%M')}\n内容：\n{content}"
     )
-    api_url, api_key, model, src = load_model_config()
-    log(f"本次分析使用模型配置：{src}｜model={model}")
-    resp = requests.post(
-        api_url,
-        headers={"Authorization": f"Bearer {api_key}"},
-        json={
-            "model": model,
-            "messages": [
-                {"role": "system", "content": SYSTEM_PROMPT},
-                {"role": "user", "content": user_msg},
-            ],
-            "temperature": 0.3,
-        },
-        timeout=300,  # 2026-11-05 从 180 提到 300：长转写稿分析偶发超时
-    )
-    resp.raise_for_status()
-    text = resp.json()["choices"][0]["message"]["content"]
+    # 素材归类/摘要属于「分析员」，跟需求稿走同一条模型路由。
+    # 原先这里直接吃 config.json 的主模型 glm-5.3-flash（思考关不掉），
+    # 长转写稿偶发把输出预算耗光、挂到 300s；现在统一走关思考的 DeepSeek Flash。
+    log("本次分析走模型路由：analyst（分析员）")
+    text = model_router.chat("analyst", SYSTEM_PROMPT, user_msg, timeout=300)
     m = re.search(r"\{.*\}", text, re.S)
     if not m:
         raise ValueError(f"模型未返回 JSON：{text[:200]}")

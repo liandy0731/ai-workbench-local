@@ -3,6 +3,15 @@
   "api_key": "",
   "model": "glm-5.3-flash",
   "analysis_model": "glm-4-plus",
+  "deepseek_api_key": "",
+  "kimi_api_key": "",
+  "model_roles": {
+    "analyst": {"platform": "deepseek", "model": "deepseek-flash"},
+    "reviewer": {"platform": "moonshot", "model": "kimi-k2.6"},
+    "writer": {"platform": "bailian", "model": "qwen3.8-max"},
+    "verifier": {"platform": "zhipu", "model": "glm-5.3-flash"}
+  },
+  "asr_model": "paraformer-v2",
   "bailian_api_key": "",
   "feishu_webhook": "",
   "feishu_app_id": "",
@@ -25,5 +34,5 @@
     "max_per_tick": 2,
     "_说明": "录音重发去重：已评审过的自动跳过，没评审过的照常加进来。判定依据落 录音台账.json 可追溯；reuse_transcript 让改了名的同一录音复用历史转写稿不重复计费；keep_separate 让一批重发录音各建各的需求，不被同批归拢并成一条；max_per_tick 限制每轮心跳真调转写的新录音份数，防止一次投十几份把飞书指令通道堵死。改完最多5分钟下一轮心跳生效。"
   },
-  "_说明": "复制本文件为同名 config.json 后填入自己的值；真实密钥与业务数据禁止提交到 git。"
+  "_说明": "复制本文件为同名 config.json 后填入自己的值；真实密钥与业务数据禁止提交到 git。四角色模型路由见 model_router.py：deepseek_api_key 填 DeepSeek 官方 key，kimi_api_key 填 Moonshot 开放平台 key（留空则评审员自动降级到智谱，不中断链路），bailian_api_key 给 Qwen 写手和录音转写用，model_roles 可逐角色改型号/平台，asr_model 改 fun-asr 可切换更准的录音转写。"
 }

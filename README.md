@@ -1,6 +1,6 @@
 # ai-workbench-local
 
-本机运行的「智能工作台」**全量代码快照**。私有仓库。快照时间：2026-11-09。
+本机运行的「智能工作台」**全量代码快照**。私有仓库。快照时间：2026-11-10。
 
 ## 这是什么
 
@@ -35,12 +35,13 @@ ai-workbench-local/
 └── pipeline/                  ② 需求流水线（生产目录：老黄专享\超哥需求）
     ├── demand_agent.py         核心：分析、追问、派单、批阅、核实、销卡
     ├── watcher.py              心跳守护：扫 inbox、录音转写、调度执行（47823）
+    ├── model_router.py         四角色模型路由：型号 / 密钥 / 关思考写法单一来源
     ├── exec_worker.py          独立执行进程（exec / review / redo 三模式）
     ├── feishu_link.py          飞书长连接通道
     ├── material_*.py / meeting_minutes.py / audio_dedup.py 等  素材处理
     ├── 启动心跳.bat             一键起 watcher
     ├── config.example.json     → 复制成 config.json，填自己的密钥
-    └── tests/                  15 套回归测试（unittest）
+    └── tests/                  16 套回归测试（unittest）
 ```
 
 ## 仓库里没有什么，为什么
@@ -55,7 +56,7 @@ ai-workbench-local/
 ## 换机器怎么跑
 
 1. **装依赖**：Python 3.11+（本机是 3.13），`pip install -r requirements.txt`。OCR / PDF / 飞书相关包按需装，import 失败只影响对应功能。
-2. **生成配置**：把 6 个 `*.example.json` 复制成同名正式文件；`pipeline/config.json` 填入自己的模型 key 与飞书凭据。
+2. **生成配置**：把 6 个 `*.example.json` 复制成同名正式文件；`pipeline/config.json` 填入自己的模型 key 与飞书凭据。四角色模型路由见 `pipeline/model_router.py`：`deepseek_api_key` / `kimi_api_key` 分别填两家官方 key（**不走百炼**），`bailian_api_key` 给 Qwen 写手和录音转写用，`api_key` 是智谱核实员；`model_roles` 可逐角色改型号，`asr_model` 改 `fun-asr` 可切更准的转写。任一 key 缺失会自动降级并写日志，不会把流水线挂死。
 3. **改路径**（**最容易被忽略的一步**）：代码里写死了本机 Windows 绝对路径，逐项见 `docs/路径配置说明.md`。至少改 `demand_agent.py` 的 `OUTPUT_DIR` / `WORKBENCH_PENDING`、`watcher.py` 的 inbox 与工作台目录、`serve.py` 的流水线目录。`启动心跳.bat` 里有 `pythonw.exe` 的本机路径，找不到会自动回退到系统 `python`，不影响启动。
 4. **起服务**：
 
@@ -69,11 +70,23 @@ python pipeline/feishu_link.py             # 飞书通道，可选
 
 ## 跑测试
 
+这些测试是**脚本式**的（顶层直接执行断言并打印「全部通过：N 项」），不是 unittest 用例，
+所以 `unittest discover` 不适用。最省事是在**生产目录**里跑，那里测试与源码同级：
+
 ```bash
-python -m unittest discover -s pipeline/tests -p "test_*.py"
+cd D:\WorkBuddy\老黄专享\超哥需求
+python test_model_router.py                 # 单套，82 项逻辑断言（全打桩、不联网）
+python test_model_router.py --live          # 额外用真 key 给四角色各发一次最小请求
 ```
 
+全套 16 套逐个跑 `for %f in (test_*.py) do python %f`（cmd）即可，共 **787 项**。
 测试里有一部分是静态断言（检查前后端接口契约、页面元素 id），不依赖真实密钥与业务数据。
+
+> **仓库快照里直接跑会红**：`pipeline/tests/` 比 `pipeline/` 低一层，而多数测试写死了
+> 「源码与测试同目录」的相对路径，克隆后直接跑会有 8 套因找不到源码而报
+> `FileNotFoundError`，**不是代码坏了**。要在快照里跑，先把 `pipeline/tests/*.py`
+> 复制到 `pipeline/` 同级再执行，或改各测试里的 `BASE`。新增的
+> `test_model_router.py` 已做双路径兼容，单独跑没问题。
 
 ## 保留的真实信息（重要）
 
@@ -83,4 +96,4 @@ python -m unittest discover -s pipeline/tests -p "test_*.py"
 
 ## 快照对应的版本
 
-对应 2026-11-10 生产版本，含 11-09 的 7 轮优化（批阅重做销卡、验收导读只留 1 份必读、新增「核实细节」中间动作、第⑤页卡「执行中」、标明回答的是哪个 AI、核实结果弹窗、批阅意见点名执行器），以及 11-10 第 8 轮：把「什么叫保真」写成四方共用的【落笔边界】、历轮返工问题累积进下一轮、自检改称预筛、核实助手标明独立模型。全套回归 15 套 705 项全绿。更细的变更记录在生产目录的交接文档里（未上传）。
+对应 2026-11-10 生产版本，含 11-09 的 7 轮优化（批阅重做销卡、验收导读只留 1 份必读、新增「核实细节」中间动作、第⑤页卡「执行中」、标明回答的是哪个 AI、核实结果弹窗、批阅意见点名执行器），11-10 第 8 轮：把「什么叫保真」写成四方共用的【落笔边界】、历轮返工问题累积进下一轮、自检改称预筛、核实助手标明独立模型；以及 11-10 第 9 轮：**四角色国产模型平替**（分析员 DeepSeek V4.1 Flash / 评审员 Kimi K2.6 / 写手 Qwen3.8-Max / 核实员 GLM-5.3-Flash），DeepSeek 与 Kimi 各走官方 key 不经百炼，新增 `model_router.py` 统一管型号、密钥与关思考写法，缺 key 自动降级；录音转写型号改成可配置（默认仍是 `paraformer-v2`，可一行切 `fun-asr`）。全套回归 **16 套 787 项全绿**。更细的变更记录在生产目录的交接文档里（未上传）。
