@@ -4,7 +4,7 @@
 <meta charset="utf-8" data-page-node-id="w2SefWLlFP8NbnkpU5Up2G">
 <meta name="viewport" content="width=device-width,initial-scale=1" data-page-node-id="Bh3ROLla1kaRXMcxFCr02w">
 <meta http-equiv="Cache-Control" content="no-store, must-revalidate" data-page-node-id="jSmhVaf3oWXsbLFwphqVSe">
-<title>智能工作台 · 可编辑看板 v5</title>
+<title>老黄智能工作台 · 可编辑看板 v5</title>
 <style>
 :root{--primary:#6366F1;--bg:#f5f6fa;--card:#fff;--text:#1f2330;--muted:#6b7280;--border:#e6e8ef;}
 *{box-sizing:border-box;margin:0;padding:0;}
@@ -115,14 +115,24 @@ tr.closed td{background:#fbfbfc;color:var(--muted);}
 .grp.nogrp{border-left-color:#9ca3af;}
 .grp.nogrp .grp-head{background:#fafbfc;border-left-color:#9ca3af;}
 .grp.nogrp .grp-head .grp-name{color:#6b7280;}
-.tgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(260px,100%),1fr));gap:12px;}
+/* 2026-11-12 项目组拖拽排序：手柄 + 落点指示（浅色主题，禁黑底） */
+.grp-grip{cursor:grab;color:#9aa0ae;font-size:14px;padding:2px 7px;border-radius:6px;user-select:none;touch-action:none;line-height:1;}
+.grp-grip:hover{color:#6366f1;background:#eef0fd;}
+.grp-grip:active{cursor:grabbing;}
+.grp.dragging{opacity:.5;}
+.grp.drop-before>.grp-head{box-shadow:inset 0 3px 0 #6366f1;}
+.grp.drop-after>.grp-head{box-shadow:inset 0 -3px 0 #6366f1;}
+/* 2026-11-12 老黄：5 列太挤 → 舒适 340px 封顶（宽屏 3–4 列），紧凑档可切回 260px */
+.tgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(340px,100%),1fr));gap:12px;align-items:start;}
+body.tight .tgrid{grid-template-columns:repeat(auto-fill,minmax(min(260px,100%),1fr));}
 .tgrid>*{min-width:0;}
-.tcard{background:#fff;border:1px solid var(--border);border-radius:11px;padding:12px 13px;cursor:pointer;transition:box-shadow .15s,transform .15s,border-color .15s;position:relative;display:flex;flex-direction:column;gap:8px;}
+.tcard{background:#fff;border:1px solid var(--border);border-radius:11px;padding:12px 13px;cursor:pointer;transition:box-shadow .15s,transform .15s,border-color .15s;position:relative;display:flex;flex-direction:column;gap:8px;word-break:break-word;overflow-wrap:anywhere;}
 .tcard:hover{box-shadow:0 4px 14px rgba(99,102,241,.14);transform:translateY(-1px);border-color:#cdd2f5;}
 .tcard.closed{background:#fbfbfc;opacity:.72;}
 .tcard.closed .tcard-title{color:var(--muted);}
 .tcard-top{display:flex;align-items:flex-start;gap:8px;}
-.tcard-title{font-size:13.5px;font-weight:600;line-height:1.5;flex:1;min-width:0;}
+.tcard-title{font-size:13.5px;font-weight:600;line-height:1.5;flex:1;min-width:0;min-height:2.9em;
+  display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;word-break:break-word;overflow-wrap:anywhere;}
 .tcard-tags{display:flex;gap:5px;flex-wrap:wrap;align-items:center;}
 .tcard-prog{font-size:12.5px;color:var(--muted);line-height:1.55;border-left:2px solid #eef0f4;padding-left:8px;}
 .tcard-prog b{color:var(--text);font-weight:600;}
@@ -132,6 +142,16 @@ tr.closed td{background:#fbfbfc;color:var(--muted);}
 .tcard-ops{display:flex;gap:5px;opacity:0;transition:opacity .15s;}
 .tcard:hover .tcard-ops{opacity:1;}
 .tcard-note{font-size:11.5px;color:var(--muted);background:#fafbff;border-radius:7px;padding:6px 8px;line-height:1.5;}
+.clamp2{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;
+  word-break:break-word;overflow-wrap:anywhere;}
+.clamp2.open{-webkit-line-clamp:unset;display:block;overflow:visible;}
+.tcard.closed .tcard-note:not(.open){display:none;}
+.tcard-actions{min-width:0;display:flex;flex-direction:column;gap:2px;align-items:flex-start;}
+.tcard-menu-toggle{align-self:flex-start;}
+.tcard-upgrade{background:#eef3ff;color:#1b4bb8;border-color:#cddcff;font-weight:600;}
+.tcard-links.tcard-menu{display:none;padding:2px 0 0;}
+.tcard-links.tcard-menu.open{display:block;}
+.tcard-more{align-self:flex-start;}
 /* ===== 执行中页卡（2026-11-09 老黄：后台有多少活、谁在干） ===== */
 #runningPanel.hide{display:none;}
 .run-hint{font-size:11.5px;color:var(--muted);font-weight:400;}
@@ -165,6 +185,57 @@ details.run-tech{margin-top:8px;font-size:11.5px;color:var(--muted);}
 details.run-tech summary{cursor:pointer;}
 details.run-tech pre{white-space:pre-wrap;word-break:break-all;overflow-wrap:anywhere;background:#fafbff;padding:7px 9px;border-radius:7px;font-size:11.5px;}
 @media(max-width:860px){.run-time{margin-left:0;}}
+/* ===== 已完成页卡（2026-11-11 老黄：处理完的需求要能回头找资料） ===== */
+#donePanel.hide{display:none;}
+/* 2026-11-11 老黄：往上滚的时候，页卡条 + 搜索/筛选整块留在顶上，方便一边翻一边找资料。
+   两层吸顶：.wb-tabs（sticky top:0）+ .done-sticky（top = 页卡条实测高度，随换行自动更新）。
+   高度用 JS 写进 --tabsH，窄屏页卡换成两行时也不用改 CSS。 */
+.done-sticky{position:sticky;top:var(--tabsH,64px);z-index:39;background:var(--bg);
+  margin:0 -24px;padding:8px 24px 10px;border-bottom:1px solid var(--border);
+  box-shadow:0 6px 12px -10px rgba(15,23,42,.45);}
+.done-sticky .done-summary{margin-bottom:8px;}
+.done-sticky .done-tools{margin-bottom:0;}
+.done-intro{font-size:12.5px;color:var(--muted);line-height:1.75;background:#fafbff;border:1px solid var(--border);border-radius:9px;padding:9px 12px;margin-bottom:12px;word-break:break-word;overflow-wrap:anywhere;}
+.done-summary{display:flex;flex-wrap:wrap;gap:8px;align-items:center;font-size:14px;font-weight:600;line-height:1.7;margin-bottom:12px;min-width:0;}
+.done-summary b{font-size:17px;color:var(--primary);}
+.done-chip{display:inline-block;font-size:12px;font-weight:700;padding:3px 10px;border-radius:20px;border:1px solid var(--border);background:#fff;color:var(--muted);font-family:inherit;cursor:pointer;white-space:normal;word-break:break-word;}
+.done-chip.approved{background:#e7f5ea;color:#1a7f37;border-color:#bfe3c8;}
+.done-chip.archived{background:#fff5e4;color:#8a5b00;border-color:#f0dcae;}
+.done-chip.rejected{background:#fdecec;color:#a32d2d;border-color:#f2c4c4;}
+.done-chip.active{background:var(--primary);border-color:var(--primary);color:#fff;}
+.done-tools{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:12px;min-width:0;}
+.done-chips{display:flex;flex-wrap:wrap;gap:7px;min-width:0;}
+.done-sel{flex:0 1 auto;min-width:0;padding:8px 8px;border:1px solid var(--border);border-radius:8px;font-size:12.5px;font-family:inherit;background:#fff;color:var(--text);max-width:100%;}
+.done-search{flex:1 1 min(240px,100%);min-width:0;padding:8px 10px;border:1px solid var(--border);border-radius:8px;font-size:13px;font-family:inherit;background:#fff;color:var(--text);}
+.done-card{background:#fff;border:1px solid var(--border);border-left:4px solid #15803d;border-radius:12px;padding:13px 14px;margin-bottom:10px;box-shadow:0 1px 3px rgba(0,0,0,.05);word-break:break-word;overflow-wrap:anywhere;min-width:0;}
+.done-card.archived{border-left-color:#BA7517;}
+.done-card.rejected{border-left-color:#c53030;}
+.done-top{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:8px;min-width:0;}
+.done-tag{font-size:11.5px;font-weight:700;padding:2px 9px;border-radius:20px;}
+.done-tag.approved{background:#e7f5ea;color:#1a7f37;}
+.done-tag.archived{background:#fff5e4;color:#8a5b00;}
+.done-tag.rejected{background:#fdecec;color:#a32d2d;}
+.done-when{margin-left:auto;font-size:12px;color:var(--muted);font-weight:600;font-variant-numeric:tabular-nums;}
+.done-title{font-size:14.5px;font-weight:600;line-height:1.6;color:var(--text);margin:2px 0 4px;min-width:0;}
+.done-id{font-size:11.5px;color:var(--muted);}
+.done-line{font-size:12.5px;color:var(--text);line-height:1.75;margin-top:5px;min-width:0;}
+.done-line b{font-weight:600;}
+.done-note{background:#fafbff;border:1px solid var(--border);border-radius:8px;padding:7px 10px;margin-top:8px;font-size:12px;line-height:1.7;color:#5b6470;word-break:break-word;overflow-wrap:anywhere;}
+.done-meta{font-size:11.5px;color:var(--muted);line-height:1.75;margin-top:9px;border-top:1px dashed var(--border);padding-top:7px;display:flex;flex-wrap:wrap;gap:5px 16px;}
+.done-meta>*{min-width:0;word-break:break-all;overflow-wrap:anywhere;}
+.done-ops{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px;}
+.done-out{margin-top:10px;border-top:1px dashed var(--border);padding-top:9px;font-size:12.5px;min-width:0;}
+.done-out.hide{display:none;}
+.done-file{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;padding:6px 0;border-bottom:1px dashed var(--border);min-width:0;word-break:break-word;overflow-wrap:anywhere;}
+.done-file a{color:#2f6fed;font-size:12px;text-decoration:none;word-break:break-all;}
+.done-file a:hover{text-decoration:underline;}
+.done-path{font-size:11px;color:var(--muted);word-break:break-all;overflow-wrap:anywhere;}
+@media(max-width:860px){.done-when{margin-left:0;}.done-search{flex:1 1 100%;}.done-sel{flex:1 1 45%;}.done-chip.active{color:#fff;}
+  /* 窄屏页卡会换成两行，吸顶部分要少吃高度：字数那行让位给筛选按钮 */
+  .done-sum-txt{display:none;}
+  .done-sticky{padding:6px 14px 8px;margin:0 -14px;}
+  .done-summary{font-size:12.5px;gap:6px;}
+  .done-chip{font-size:11.5px;padding:2px 8px;}}
 /* ===== 待审队列 ===== */
 #pendingWrap.hide{display:none;}
 .pend-badge{display:inline-block;min-width:22px;text-align:center;font-size:12px;padding:1px 8px;border-radius:10px;background:#BA7517;color:#fff;font-weight:600;font-variant-numeric:tabular-nums;}
@@ -384,10 +455,105 @@ details.run-tech pre{white-space:pre-wrap;word-break:break-all;overflow-wrap:any
   .pend-ask-split{grid-template-columns:minmax(0,1fr);}
   .pend-qs{max-height:none;}
   .pend-ask-right .pend-brief{max-height:none;}}
+/* 2026-11-11 C2 打通：进门判定 / 项目归属 / 今天聚焦
+   全部浅色底 + 深色字，禁用深色块；长文本自动换行，无横向滚动条。 */
+.pend-card.intake{border-left:4px solid #2f6fed;background:#f7faff}
+.intake-lead{background:#fff;border:1px solid var(--border);border-radius:9px;padding:10px 12px;
+  margin:8px 0 12px;font-size:13px;line-height:1.75;color:#243040;word-break:break-word;overflow-wrap:anywhere}
+.intake-lead b{color:#1b4bb8}
+.intake-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(220px,100%),1fr));gap:10px;margin-bottom:12px}
+.intake-fields>*{min-width:0}
+.intake-fields label{display:block;font-size:12px;color:#5b6470;margin-bottom:4px}
+.intake-fields select,.intake-fields input{width:100%;box-sizing:border-box;padding:6px 8px;font-size:12.5px;
+  border:1px solid var(--border);border-radius:7px;background:#fff;color:#243040}
+.intake-segs-h{font-size:12.5px;color:#5b6470;margin:10px 0 6px;word-break:break-word;overflow-wrap:anywhere}
+.intake-segs{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(240px,100%),1fr));gap:8px}
+.intake-segs>*{min-width:0}
+.intake-seg{background:#fff;border:1px solid var(--border);border-radius:8px;padding:8px 10px;
+  font-size:12.5px;word-break:break-word;overflow-wrap:anywhere}
+.intake-seg .seg-top{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:5px}
+.intake-seg .seg-span{color:#1b4bb8;font-weight:600}
+.intake-seg .seg-txt{color:#5b6470;line-height:1.6}
+.intake-seg label{margin-right:8px;white-space:normal;cursor:pointer}
+.intake-note{font-size:12px;color:#5b6470;margin-top:10px;line-height:1.7;word-break:break-word;overflow-wrap:anywhere}
+/* 2026-11-11 纪要分流卡：先出纪要，再逐条挑「只归档 / 落事项 / 转需求」。
+   一律浅底深字，卡片式布局，不出现横向滚动条（老黄的硬规矩）。 */
+.disp-head{background:#fff;border:1px solid var(--border);border-radius:9px;padding:10px 12px;
+  font-size:12.5px;line-height:1.75;color:#3d4653;word-break:break-word;overflow-wrap:anywhere}
+.disp-head b{color:#1b4bb8}
+.disp-bar{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:10px 0 2px;
+  font-size:12px;color:#5b6470;word-break:break-word;overflow-wrap:anywhere}
+.disp-items{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(300px,100%),1fr));gap:8px;margin-top:8px}
+.disp-items>*{min-width:0}
+.disp-item{background:#fff;border:1px solid var(--border);border-radius:8px;padding:9px 11px;min-width:0;
+  word-break:break-word;overflow-wrap:anywhere;transition:background .15s,border-color .15s}
+.disp-item.on-task{border-color:#e3b53a;background:#fffcf1}
+.disp-item.on-req{border-color:#2f6fed;background:#f7faff}
+.disp-h{display:flex;gap:8px;align-items:flex-start;margin-bottom:5px;min-width:0}
+.disp-no{flex:0 0 auto;background:#eef3ff;color:#1b4bb8;border-radius:5px;padding:1px 6px;
+  font-size:11.5px;font-weight:600}
+.disp-title{font-size:13px;line-height:1.55;color:#1f2733;min-width:0}
+.disp-quote{font-size:11.8px;color:#6b7280;line-height:1.65;margin-bottom:7px;
+  border-left:2px solid #e5e9f0;padding-left:7px}
+.disp-ctx{font-size:11.8px;color:#8a6d1c;line-height:1.65;margin-bottom:6px;padding:5px 7px;
+  background:#fff9e8;border:1px solid #f0e2b0;border-radius:6px;
+  word-break:break-word;overflow-wrap:anywhere}
+.disp-todos{font-size:11.8px;color:#3d4653;line-height:1.7;margin-bottom:7px;padding:5px 7px;
+  background:#f4f8ff;border:1px solid #d8e4f7;border-radius:6px;
+  word-break:break-word;overflow-wrap:anywhere}
+.disp-todo{display:block;word-break:break-word;overflow-wrap:anywhere}
+.disp-ops{display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center;font-size:12.2px;color:#3d4653}
+.disp-ops label{white-space:normal;cursor:pointer;display:inline-flex;align-items:center;gap:3px}
+.disp-who{max-width:100%;padding:2px 6px;font-size:12px;border:1px solid var(--border);
+  border-radius:6px;background:#fff;color:#3d4653}
+.disp-out{margin-top:10px;border:1px solid var(--border);border-radius:8px;background:#fff;
+  padding:10px 13px;max-height:430px;overflow:auto;font-size:13px;line-height:1.78;color:#2b323c;
+  word-break:break-word;overflow-wrap:anywhere}
+.disp-out h1,.disp-out h2,.disp-out h3{font-size:14px;margin:12px 0 6px;color:#1b4bb8}
+.disp-out table{width:100%;border-collapse:collapse;font-size:12.4px}
+.disp-out td,.disp-out th{border:1px solid #e5e9f0;padding:5px 7px;
+  word-break:break-word;overflow-wrap:anywhere}
+.pend-assign{display:inline-flex;flex-wrap:wrap;align-items:center;gap:5px;min-width:0;word-break:break-word;overflow-wrap:anywhere}
+.pend-assign select{max-width:170px}
+.tcard-tags .who{background:#e8efff;color:#1d3f8f}
+.tcard-link,.tcard-act{display:inline-block;margin:3px 5px 0 0;padding:3px 8px;border-radius:6px;
+  background:#eef3ff;color:#1b4bb8;border:1px solid #cddcff;font-size:11.5px;text-decoration:none;
+  word-break:break-word;overflow-wrap:anywhere}
+.tcard-act{cursor:pointer;background:#fff;border-color:var(--border);color:#5b6470}
+.tcard-src{font-size:11.5px;color:#5b6470;margin-top:6px;word-break:break-word;overflow-wrap:anywhere}
+.today-panel{background:#fff;border:1px solid var(--border);border-radius:12px;padding:14px 16px;margin-bottom:14px}
+.today-panel h3{margin:0 0 4px;font-size:16px;color:#243040}
+.today-sub{font-size:12.5px;color:#5b6470;line-height:1.7;word-break:break-word;overflow-wrap:anywhere}
+.today-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(240px,100%),1fr));gap:10px;margin-top:12px}
+.today-grid>*{min-width:0}
+.today-item{background:#fafbff;border:1px solid var(--border);border-radius:9px;padding:9px 11px;
+  font-size:12.5px;color:#243040;word-break:break-word;overflow-wrap:anywhere}
+.today-item .g{font-weight:600;color:#1b4bb8}
+.today-item.od{background:#fff5f5;border-color:#f4c2c2}
+.today-item.od .g{color:#c0392b}
+.today-jump{margin-top:10px;display:flex;flex-wrap:wrap;gap:8px}
+/* 2026-11-12 11:1x 编辑弹窗改 flex 三段式：head 固定 / body 独立滚动 / 操作条常驻，滚轮不再被吞 */
+.task-modal{width:min(820px,100%);max-width:100%;box-sizing:border-box;max-height:calc(100vh - 48px);
+  display:flex;flex-direction:column;overflow:hidden;padding:0;}
+#taskOverlay{padding:24px 16px;}
+.task-modal-head{flex:0 0 auto;display:flex;align-items:flex-start;gap:10px;border-bottom:1px solid var(--border);padding:18px 22px 12px;margin:0;}
+.task-modal-head>div{flex:1;min-width:0;}
+.task-modal-head h2{margin-bottom:3px;}
+.task-meta{font-size:11.5px;color:var(--muted);line-height:1.6;word-break:break-word;overflow-wrap:anywhere;}
+.task-modal-body{flex:1 1 auto;min-height:0;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;
+  padding:14px 22px 8px;word-break:break-word;overflow-wrap:anywhere;}
+.field-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(300px,100%),1fr));gap:0 12px;}
+.field-grid>.field{min-width:0;}
+.trace{border:1px solid var(--border);border-radius:8px;background:#fafbff;margin:4px 0 12px;padding:8px 10px;min-width:0;}
+.trace summary{cursor:pointer;font-size:12px;color:var(--muted);line-height:1.7;}
+.trace-body{padding-top:8px;min-width:0;}
+.trace-row{font-size:11.5px;color:var(--muted);line-height:1.6;word-break:break-word;overflow-wrap:anywhere;margin-bottom:6px;}
+.task-modal-ops{flex:0 0 auto;position:static;background:#fff;border-top:1px solid var(--border);margin:0;padding:12px 22px;}
+@media(max-width:860px){.intake-fields,.intake-segs,.today-grid,.tgrid,body.tight .tgrid,.field-grid{grid-template-columns:1fr}}
 </style>
 </head>
 <body data-page-node-id="h9TgLFsjt2DtbZLHxsD08D">
-<header data-page-node-id="cpqZJrAeXqZkzUiRRwsBpN"><h1 data-page-node-id="9z2iYGTZM5wQU9VHWoDXRx">🧰 智能工作台</h1><span class="sub" data-page-node-id="SMYDOm3pIwQ9KD1kuhNDEw"><span data-page-node-id="bOMspX1H16q419Gu9pewuk">本地可编辑看板 · 数据存于 workbench/data.json · 所有改动自动保存</span></span><span class="conn" id="conn" data-page-node-id="0jmXklIB00bjziMwh3txnw">连接检测中…</span><div id="headerOps" data-page-node-id="12QgBAdyCgDyK69u72Oaog">
+<header data-page-node-id="cpqZJrAeXqZkzUiRRwsBpN"><h1 data-page-node-id="9z2iYGTZM5wQU9VHWoDXRx">🧰 老黄智能工作台</h1><span class="sub" data-page-node-id="SMYDOm3pIwQ9KD1kuhNDEw"><span data-page-node-id="bOMspX1H16q419Gu9pewuk">本地可编辑看板 · 数据存于 workbench/data.json · 所有改动自动保存</span></span><span class="conn" id="conn" data-page-node-id="0jmXklIB00bjziMwh3txnw">连接检测中…</span><div id="headerOps" data-page-node-id="12QgBAdyCgDyK69u72Oaog">
   <button class="btn ghost" id="addProj" data-page-node-id="dkzpv2d1QYsoUudjJHiG33">+ 添加项目</button>
   <button class="btn" id="addTask" data-page-node-id="o3q2cklz1FVsZTKrC7M5fM">+ 添加事项</button>
 </div></header>
@@ -398,12 +564,20 @@ details.run-tech pre{white-space:pre-wrap;word-break:break-all;overflow-wrap:any
 </div>
 
 <nav class="wb-tabs" id="wbTabs">
+  <button class="wb-tab" data-tab="today">☀️ 今天 <span class="wb-tab-badge" id="tabTodayCount">0</span></button>
   <button class="wb-tab" data-tab="ask">❓ 追问队列 <span class="wb-tab-badge" id="tabAskCount">0</span><span class="wb-tab-plus hide" id="tabAskPlus"></span></button>
   <button class="wb-tab" data-tab="review">📝 待审队列 <span class="wb-tab-badge" id="tabReviewCount">0</span><span class="wb-tab-plus hide" id="tabReviewPlus"></span></button>
   <button class="wb-tab" data-tab="tasks">🗂 事项管理 <span class="wb-tab-badge" id="tabTaskCount">0</span><span class="wb-tab-plus hide" id="tabTaskPlus"></span></button>
   <button class="wb-tab" data-tab="read">📖 待阅队列 <span class="wb-tab-badge" id="tabReadCount">0</span><span class="wb-tab-plus hide" id="tabReadPlus"></span></button>
   <button class="wb-tab" data-tab="running">⚙️ 执行中 <span class="wb-tab-badge" id="tabRunningCount">0</span></button>
+  <button class="wb-tab" data-tab="done">✅ 已完成 <span class="wb-tab-badge" id="tabDoneCount">0</span><span class="wb-tab-plus hide" id="tabDonePlus"></span></button>
 </nav>
+
+<!-- 2026-11-11 C2：只加一个「今天」首页试两周，其余六个页卡不重排。 -->
+<div id="todayPanel" class="hide">
+  <h2 class="section-title">☀️ 今天该干什么</h2>
+  <div id="todayBody"></div>
+</div>
 
 <div id="pendingWrap" class="hide">
   <h2 class="section-title"><span id="pendTitle">⏳ 待审队列</span> <span class="pend-badge" id="pendCount">0</span>
@@ -426,6 +600,26 @@ details.run-tech pre{white-space:pre-wrap;word-break:break-all;overflow-wrap:any
   <div id="runningSummary" class="run-summary"></div>
   <div id="runningList"></div>
   <div id="runningEmpty" class="wb-empty hide"></div>
+</div>
+
+<!-- 2026-11-11 老黄：「加一个已完成情况，这样找资料就方便多了」。
+     只从 /api/pending 已有的全量数据里筛终态卡，不改状态机、不改后端、不重启服务。 -->
+<div id="donePanel" class="hide">
+  <h2 class="section-title">✅ 已完成 <span class="pend-badge" id="doneCount">0</span>
+    <button class="btn sm ghost" id="doneRefresh">🔄 刷新</button>
+  </h2>
+  <div class="done-intro">批阅通过、直接归档、已撤回的需求都留在这里，按处理时间从新到旧排。点上面那行彩色标签可以只看某一类；还能按<b>类型</b>（会议纪要 / 需求处理 / 内容总结 / 纪要分流 / 直接归档）和<b>项目</b>下拉筛选，几个条件可以叠加用；搜标题、编号、来源素材或产出文件名就能找到；标题随时能用卡片上的「✎ 改标题」重改，点「查看产出」直接打开当时的交付文档。</div>
+  <div class="done-sticky" id="doneSticky">
+    <div id="doneSummary" class="done-summary"></div>
+    <div class="done-tools">
+      <select class="done-sel" id="doneTypeSel" title="按类型筛选"></select>
+      <select class="done-sel" id="doneProjSel" title="按项目筛选"></select>
+      <input class="done-search" id="doneSearch" type="search" placeholder="🔍 搜标题 / 编号 / 来源 / 文件名" autocomplete="off">
+      <div id="doneChips" class="done-chips"></div>
+    </div>
+  </div>
+  <div id="doneList"></div>
+  <div id="doneEmpty" class="wb-empty hide"></div>
 </div>
 
 <div id="taskPanel">
@@ -479,6 +673,7 @@ details.run-tech pre{white-space:pre-wrap;word-break:break-all;overflow-wrap:any
   <button class="btn sm ghost" id="sortDir">升序 ▲</button>
   <button class="btn sm ghost" id="clearFilterBtn" style="display:none">✕ 清除项目筛选</button>
   <button class="btn sm ghost" id="viewToggle" title="切换卡片/表格视图">▤ 表格视图</button>
+  <button class="btn sm ghost" id="denseToggle" title="切换舒适/紧凑列宽">▧ 紧凑</button>
 </h2>
 <div id="tasksWrap" data-page-node-id="K4RKc1aHkcaPV3ZTx3eW9m"></div>
 </div><!-- /#taskPanel -->
@@ -495,20 +690,34 @@ details.run-tech pre{white-space:pre-wrap;word-break:break-all;overflow-wrap:any
   <div class="modal-ops" data-page-node-id="lRSREjPh2oqIS0K6fBeEjV"><button class="btn ghost" data-close="projOverlay" data-page-node-id="0BjDzQA0IgF4PGYRIgFaCX">取消</button><button class="btn" id="p_save" data-page-node-id="nGkxQjzS7BlZ2CZ85S47B1">保存</button></div>
 </div></div>
 
-<div class="overlay" id="taskOverlay" data-page-node-id="yHhYg3Ffksgsfd46LeIiep"><div class="modal" data-page-node-id="TLoQSPiRNqvB5MB62JJAFV">
-  <h2 id="taskTitle" data-page-node-id="PkWjGdTm2AoipqSU0HJpE1">添加事项</h2>
+<div class="overlay" id="taskOverlay" data-page-node-id="yHhYg3Ffksgsfd46LeIiep"><div class="modal task-modal" data-page-node-id="TLoQSPiRNqvB5MB62JJAFV">
+  <div class="task-modal-head"><div>
+    <h2 id="taskTitle" data-page-node-id="PkWjGdTm2AoipqSU0HJpE1">添加事项</h2>
+    <div class="task-meta" id="taskMeta">新建一条事项</div>
+  </div><button class="btn ghost sm" id="taskDelete" style="display:none;color:#a32d2d">删除</button></div>
+  <div class="task-modal-body">
   <div class="field" data-page-node-id="RERm1frtvwYjytcvwVNxM9"><label data-page-node-id="0W5mQENCaOIe4SqlS0zvQP">标题 *</label><input id="t_title" data-page-node-id="j8Be3SpDvmhma0RR3dbmbP"></div>
+  <div class="field-grid">
   <div class="field" data-page-node-id="uBZ2mYjE2pZCDPLmVbzPlN"><label data-page-node-id="98383HncCrdYJGAEY71Jyg">所属项目</label><select id="t_proj" data-page-node-id="nFBNc8Ymef3EYnwGkXQWXD"></select></div>
-  <div class="field" data-page-node-id="zIMXFbf7KwhsBjecr3riDV"><label data-page-node-id="mHkkWDCDt4UaxcgzKGZMFo">重要紧急程度</label><select id="t_iu" data-page-node-id="NG0VtmsjeArmrDBA01IHzy"></select></div>
+  <div class="field" id="fieldAssignee"><label>给谁干</label><select id="t_assignee"></select>
+    <div class="hint">与需求评审用的是同一套口径；这里只标责任归属，不会自动派活给 AI。</div></div>
+  <div class="field" id="fieldIu" data-page-node-id="zIMXFbf7KwhsBjecr3riDV"><label data-page-node-id="mHkkWDCDt4UaxcgzKGZMFo">重要紧急程度</label><select id="t_iu" data-page-node-id="NG0VtmsjeArmrDBA01IHzy"></select></div>
   <div class="field" data-page-node-id="Ed5BO5aQMzM8bmHQuNIrUe"><label data-page-node-id="AVCRw5tclCW3PuQZqJvD8a">状态</label><select id="t_status" data-page-node-id="B7ZI3jSOt1cD6HJ8LXXWQD"></select></div>
   <div class="field" id="closedWrap" style="display:none"><label id="closedLabel">完成时间</label><input type="datetime-local" id="t_closed_at"><div class="hint">默认带入当前时间，可自行修改</div></div>
+  <div class="field" id="fieldDue" data-page-node-id="600sCOw7KsFpgIvnmXPkAi"><label data-page-node-id="GYcns9PpsGTuCSMtGdSJkI">计划截止时间</label><input type="date" id="t_due" data-page-node-id="21aoA47GKCWFjBRBOt20ME"></div>
+  </div>
   <div class="field" id="reasonWrap" style="display:none"><label>终止原因</label><textarea id="t_reason" rows="2" placeholder="请填写终止原因…"></textarea></div>
-  <div class="field" data-page-node-id="600sCOw7KsFpgIvnmXPkAi"><label data-page-node-id="GYcns9PpsGTuCSMtGdSJkI">计划截止时间</label><input type="date" id="t_due" data-page-node-id="21aoA47GKCWFjBRBOt20ME"></div>
   <div class="field" data-page-node-id="G5AQYNRD6Wm4fLNmieH2yY"><label data-page-node-id="iOj5XWnlwxDsI7oeluaYFL">当前进度</label><textarea id="t_progress" placeholder="例如：已完成供应商比价，待法务审合同"></textarea>
-    <div class="hint" data-page-node-id="uxw3KErkH4FuTEKAd2E7KN">保存后自动追加一条带时间戳的进度记录；修改进度、变更状态都会留痕。</div></div>
+    <div class="hint" data-page-node-id="uxw3KErkH4FuTEKAd2E7KN">保存后自动追加一条带时间戳的进度记录；修改进度、变更状态都会留痕。「待设计 / 待处理」这类占位词不在卡片上重复显示。</div></div>
   <div class="field" data-page-node-id="zRm84S8gkbdScsubPCyhZs"><label data-page-node-id="9Cv9d564FXA8P4yEEl2zCk">备注</label><textarea id="t_note"></textarea></div>
-  <div class="field" id="logWrap" style="display:none" data-page-node-id="fwDejS7Fx4VIlSAHl1HoOT"><label data-page-node-id="QfPMYrK4xtkW5v3ZWeyqgD">进度记录（自动留痕，不可编辑）</label><div class="log" id="t_log" data-page-node-id="FOvEKpyt5LQtfMEgDtGH7Y"></div></div>
-  <div class="modal-ops" data-page-node-id="KEoB4qBYYkysqXHMRpBNRL"><button class="btn ghost" data-close="taskOverlay" data-page-node-id="JmbjCyRVf7qSEmEE6CxwDu">取消</button><button class="btn" id="t_save" data-page-node-id="Vv8TLWryM5C10XExVCO2HJ">保存</button></div>
+  <details class="trace"><summary>留痕（只读）<span id="traceCount"></span></summary>
+    <div class="trace-body">
+      <div class="trace-row" id="traceSrc"></div>
+      <div class="field" id="logWrap" style="display:none" data-page-node-id="fwDejS7Fx4VIlSAHl1HoOT"><label data-page-node-id="QfPMYrK4xtkW5v3ZWeyqgD">进度记录（自动留痕，不可编辑）</label><div class="log" id="t_log" data-page-node-id="FOvEKpyt5LQtfMEgDtGH7Y"></div></div>
+    </div>
+  </details>
+  </div>
+  <div class="modal-ops task-modal-ops" data-page-node-id="KEoB4qBYYkysqXHMRpBNRL"><button class="btn ghost" data-close="taskOverlay" data-page-node-id="JmbjCyRVf7qSEmEE6CxwDu">取消 · Esc</button><button class="btn" id="t_save" data-page-node-id="Vv8TLWryM5C10XExVCO2HJ">保存 · Ctrl+Enter</button></div>
 </div></div>
 
 <div class="overlay" id="emptyProjOverlay">
@@ -573,6 +782,10 @@ const APP_TAG="workbench-v2";
 const IU=["重要且紧急","重要不紧急","紧急不重要","不重要不紧急"];
 const IU_COLOR={"重要且紧急":"#E24B4A","重要不紧急":"#BA7517","紧急不重要":"#185FA5","不重要不紧急":"#5F5E5A"};
 const TASK_STATUS=["待处理","进行中","已完成","已终止","挂起"];
+/* 2026-11-11 C2：事项「给谁干」与需求评审分工同一套值，别再造第四套词 */
+const ASSIGNEE=[["","未指定"],["ai","让 AI 做（codex）"],["dsh","让 AI 做（dsh）"],
+  ["workbuddy","让 AI 做（workbuddy）"],["self","我自己做"],["colleague","分给同事"]];
+const ASSIGNEE_NAME=Object.fromEntries(ASSIGNEE);
 const PROJ_STATUS=["进行中","待处理","搭建中","维护/迭代","运营中","每日","已完成","已终止"];
 const TERM_REASON=["市场因素","政策/合规变化","客户需求变化","资源/预算不足","优先级调整","技术不可行","其他"];
 const ST_COLOR={"待处理":"#6b7280","进行中":"#6366F1","已完成":"#16a34a","已终止":"#9ca3af","挂起":"#BA7517",
@@ -596,6 +809,14 @@ let periodFilter="";          // ""|thisWeek|thisMonth|lastMonth|last3m|custom
 let timeField="closed_at";    // closed_at | created_at —— 周期筛选按哪个时间字段
 let dateFrom="", dateTo="";   // 自定义日期范围
 let viewMode = localStorage.getItem("wb_view")||"card";   // card | table
+let dense = localStorage.getItem("wb_dense")||"comfy";   // comfy 340px | tight 260px
+function setDense(m){
+  if(m){dense=m;localStorage.setItem("wb_dense",m);}
+  document.body.classList.toggle("tight",dense==="tight");
+  const b=document.getElementById("denseToggle");
+  if(b)b.textContent=dense==="tight"?"▦ 舒适":"▧ 紧凑";
+}
+setDense();
 let collapsed = new Set(JSON.parse(localStorage.getItem("wb_collapsed")||"[]")); // 折叠的项目分组
 const NOGRP_ID="__nogrp__";
 
@@ -733,6 +954,7 @@ function fillSelects(){
   document.getElementById("t_status").innerHTML=TASK_STATUS.map(s=>`<option>${s}</option>`).join("");
   document.getElementById("p_iu").innerHTML=IU.map(s=>`<option>${s}</option>`).join("");
   document.getElementById("t_iu").innerHTML=IU.map(s=>`<option>${s}</option>`).join("");
+  document.getElementById("t_assignee").innerHTML=ASSIGNEE.map(([v,l])=>`<option value="${v}">${esc(l)}</option>`).join("");
   document.getElementById("sortKey").innerHTML=COLUMNS.map(c=>`<option value="${c.key}">${esc(c.label)}</option>`).join("");
   // 事项弹窗里的项目下拉保留全部项目（含空项目），否则没法给空项目加挂事项
   document.getElementById("t_proj").innerHTML=`<option value="">（无项目）</option>`+state.projects.map(p=>`<option value="${p.id}">${esc(p.name)}</option>`).join("");
@@ -876,6 +1098,7 @@ function render(){
   // 顶部控件状态
   const vBtn=document.getElementById("viewToggle");
   if(vBtn) vBtn.textContent = viewMode==="card" ? "▤ 表格视图" : "▦ 卡片视图";
+  setDense();
   const sd=document.getElementById("sortDir"); if(sd) sd.textContent=sortDir==="asc"?"升序 ▲":"降序 ▼";
   const sk=document.getElementById("sortKey"); if(sk) sk.value=sortKey;
   const sf=document.getElementById("statusFilter"); if(sf) sf.value=statusFilter;
@@ -975,7 +1198,10 @@ function renderGroup(g){
   const open=g.items.filter(t=>!isClosed(t)).length;
   const done=g.items.length-open;
   const isCollapsed=collapsed.has(g.id);
-  const proj=g.proj;  const head=`<div class="grp-head" onclick="toggleGroup('${g.id}')" style="cursor:pointer">
+  const proj=g.proj;
+  const grip=proj?`<span class="grp-grip" data-grip="${proj.id}" title="⠿ 拖动调整项目顺序（自动保存）" onclick="event.stopPropagation()">⠿</span>`:"";
+  const head=`<div class="grp-head" onclick="toggleGroup('${g.id}')" style="cursor:pointer">
+    ${grip}
     <span style="font-size:13px;color:#c2c7d6">${isCollapsed?"▶":"▼"}</span>
     <span class="grp-name">${esc(g.name)}</span>
     ${proj?`<span class="pill">${esc(proj.status||"")}</span><span class="iu" style="background:${IU_COLOR[proj.importance_urgency]||'#888'}">${esc(proj.importance_urgency||"未设")}</span>`:""}
@@ -1004,7 +1230,16 @@ function renderTaskCard(t){
   const dl=daysLeft(t.due);
   const overdue=!closed && dl!==null && dl<0;
   const dueLbl = t.due ? `${esc(t.due)}${closed?"":(dl!==null?` <span class="${overdue?'overdue':''}">（${dueText(t.due)}）</span>`:"")}` : "未设计划截止";
-  return `<div class="tcard${closed?' closed':''}" onclick="quickProgress('${t.id}')" title="点击查看/更新进度">
+  const rid=String(t.source_req||"");
+  const ridShort=rid.length>12?rid.slice(0,4)+"…"+rid.slice(-6):rid;
+  const prog=String(t.progress||"").trim();
+  const st=String(t.status||"").trim();
+  // 「待设计/待处理」这类占位词、与状态同义的词、流水线自动登记语都不算进展，
+  // 卡片上已有状态标签，再显示一遍就是重复（老黄 2026-11-12 11:1x 反馈）。
+  const isStub=!prog||prog===st||/^待[\u4e00-\u9fa5]{1,3}$/.test(prog)||/^需求(已|待审)/.test(prog);
+  const showProg=!isStub;
+  const longText=String(t.note||"").length>40||(showProg&&prog.length>30);
+  return `<div class="tcard${closed?' closed':''}" onclick="if(event.target.closest('[data-task-act]'))return;quickProgress('${t.id}')" title="点击查看/更新进度">
     <div class="tcard-top">
       <div class="tcard-title">${esc(t.title)}</div>
       <div class="tcard-ops" onclick="event.stopPropagation()">
@@ -1015,17 +1250,87 @@ function renderTaskCard(t){
     <div class="tcard-tags">
       <span class="iu" style="background:${IU_COLOR[t.importance_urgency]||'#888'}">${esc(t.importance_urgency||"未设")}</span>
       <span class="st" style="background:${ST_COLOR[t.status]||'#888'}">${esc(t.status||"未设")}</span>
+      ${t.assignee?`<span class="who">👤 ${esc(ASSIGNEE_NAME[t.assignee]||t.assignee)}</span>`:""}
     </div>
-    ${t.progress?`<div class="tcard-prog"><b>进度：</b>${esc(t.progress)}</div>`:""}
+    ${t.source_req?`<div class="tcard-src" title="${esc(rid)}">🔗 来源需求：${esc(ridShort)}</div>`:""}
+    ${t.upgraded_req?`<div class="tcard-src">⬆ 已升级为需求 ${esc(t.upgraded_req)}</div>`:""}
+    ${(t.source_req||!t.upgraded_req)?`<div class="tcard-actions">
+      ${t.upgraded_req?"":`<button class="tcard-act tcard-upgrade" data-task-act="toreq" data-tid="${esc(t.id)}">⬆ 升级为需求</button>`}
+      ${t.source_req?`<button class="tcard-act tcard-menu-toggle" data-task-act="menu">⋯ 其它操作</button>
+      <div class="tcard-links tcard-menu">
+        <button class="tcard-act" data-task-act="out" data-rid="${esc(rid)}">📂 打开当时的产出</button>
+        ${t.auto_created?`<button class="tcard-act" data-task-act="undo" data-rid="${esc(rid)}">↩ 撤销自动登记</button>`:""}
+      </div>`:""}
+    </div>`:""}
+    ${showProg?`<div class="tcard-prog clamp2"><b>进度：</b>${esc(prog)}</div>`:""}
     ${last?`<div class="tcard-date" style="padding-left:2px">最后更新 ${esc(last.at||"")}</div>`:""}
-    ${t.status==="已终止"&&t.terminate_reason?`<div class="tcard-note">终止原因：${esc(t.terminate_reason)}</div>`:""}
-    ${t.note?`<div class="tcard-note">备注：${esc(t.note)}</div>`:""}
+    ${t.status==="已终止"&&t.terminate_reason?`<div class="tcard-note clamp2">终止原因：${esc(t.terminate_reason)}</div>`:""}
+    ${t.note?`<div class="tcard-note clamp2">备注：${esc(t.note)}</div>`:""}
+    ${longText?`<button class="tcard-act tcard-more" data-task-act="more">展开全文</button>`:""}
     <div class="tcard-foot">
       <span class="tcard-date${overdue?' overdue':''}">📅 ${dueLbl}</span>
       ${t.closed_at?`<span class="tcard-date">${t.status==="已终止"?"终止":"完成"}于 ${esc(String(t.closed_at).replace("T"," "))}</span>`:""}
     </div>
   </div>`;
 }
+
+/* 2026-11-11 C2：事项卡直接打开当时那份需求产出 / 撤销自动登记 / 升级为需求 */
+async function openTaskOutput(rid){
+  try{
+    const r=await fetch("/api/req_output?id="+encodeURIComponent(rid),{cache:"no-store"});
+    const j=await r.json();
+    const files=(j.files||[]).filter(f=>f.preview);
+    if(!j.ok||!files.length){ showPendMsg("这条需求的产出暂时无法在线打开，请到【已完成】里按编号查看。"); return; }
+    const must=(j.guide||{}).must_read;
+    const f=files.find(x=>x.name===must)||files[0];
+    const url=f.sheet
+      ? `/api/req_sheet?id=${encodeURIComponent(rid)}&file=${encodeURIComponent(f.name)}`
+      : `/preview.html?id=${encodeURIComponent(rid)}&file=${encodeURIComponent(f.name)}`;
+    window.open(url,"_blank","noopener");
+  }catch(e){ alert("打开产出失败："+e.message); }
+}
+async function taskUndoAuto(rid){
+  if(!confirm("撤销这条由批阅通过自动登记的事项？需求本身和产出不受影响。")) return;
+  try{
+    const r=await fetch("/api/task_undo",{method:"POST",headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({source_req:rid})});
+    const j=await r.json();
+    if(!j.ok) throw new Error(j.error||"撤销失败");
+    showPendMsg(j.message||"已撤销");
+    await load();
+  }catch(e){ alert("撤销失败："+e.message); }
+}
+async function taskToReq(tid){
+  if(!confirm("把这条事项升级为正式需求？会带着项目、分工、进度日志新建一条需求，走追问 → 评审 → 派活。")) return;
+  try{
+    const r=await fetch("/api/task_to_req",{method:"POST",headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({task_id:tid})});
+    const j=await r.json();
+    if(!j.ok) throw new Error(j.error||"升级失败");
+    showPendMsg(`已升级为需求 ${j.id}，稍后会出现在【追问队列】或【待审队列】。`);
+    await load(); await loadPending(true);
+  }catch(e){ alert("升级失败："+e.message); }
+}
+document.addEventListener("click",e=>{
+  const b=e.target.closest?e.target.closest("[data-task-act]"):null;
+  if(!b) return;
+  e.stopPropagation();
+  const a=b.dataset.taskAct;
+  if(a==="out") openTaskOutput(b.dataset.rid);
+  else if(a==="undo") taskUndoAuto(b.dataset.rid);
+  else if(a==="toreq") taskToReq(b.dataset.tid);
+  else if(a==="menu"){
+    const host=b.closest?b.closest(".tcard"):null;
+    const m=host?host.querySelector(".tcard-menu"):null;
+    if(m){const open=m.classList.toggle("open");b.textContent=open?"⋯ 收起操作":"⋯ 操作";}
+  }
+  else if(a==="more"){
+    const host=b.closest?b.closest(".tcard"):null;
+    if(host){const boxes=host.querySelectorAll(".clamp2");let open=false;
+      boxes.forEach(x=>{open=x.classList.toggle("open");});
+      b.textContent=open?"收起全文":"展开全文";}
+  }
+});
 
 function renderTable(list, hidden, filterProject){
   const batch=`<div class="batchbar">
@@ -1138,6 +1443,68 @@ function makeModalDraggable(){
   });
 }
 makeModalDraggable();
+/* 2026-11-12 项目组拖拽排序：⠿ 手柄拖动项目分组，顺序写回 data.json 的 projects 数组（自动保存）。
+   未归属项目固定在末尾不可拖；隐藏的空项目相对位置不动，只挪被拖的那一个。 */
+function moveProject(dragId, targetId, place){
+  if(!dragId||dragId===targetId) return false;
+  const arr=state.projects;
+  const fi=arr.findIndex(p=>p.id===dragId);
+  if(fi<0) return false;
+  const [item]=arr.splice(fi,1);
+  if(place==="end"||!targetId){ arr.push(item); return true; }
+  const ti=arr.findIndex(p=>p.id===targetId);
+  if(ti<0){ arr.push(item); return false; }
+  arr.splice(place==="after"?ti+1:ti, 0, item);
+  return true;
+}
+function bindGroupDrag(){
+  const wrap=document.getElementById("tasksWrap");
+  if(!wrap||wrap._gdrag) return;
+  wrap._gdrag=true;
+  let dragging=null, targetGid=null, place="before", gripEl=null;
+  const clearMarks=()=>wrap.querySelectorAll(".grp.drop-before,.grp.drop-after")
+    .forEach(g=>g.classList.remove("drop-before","drop-after"));
+  wrap.addEventListener("pointerdown",e=>{
+    const grip=e.target.closest?e.target.closest(".grp-grip"):null;
+    if(!grip) return;
+    e.preventDefault(); e.stopPropagation();
+    dragging=grip.closest(".grp"); gripEl=grip;
+    if(!dragging){ gripEl=null; return; }
+    dragging.classList.add("dragging");
+    try{ grip.setPointerCapture(e.pointerId); }catch(_){}
+  });
+  wrap.addEventListener("pointermove",e=>{
+    if(!dragging) return;
+    const el=document.elementFromPoint(e.clientX,e.clientY);
+    const over=el&&el.closest?el.closest(".grp"):null;
+    clearMarks();
+    if(!over||over===dragging||!over.dataset.gid){ targetGid=null; return; }
+    if(over.dataset.gid===NOGRP_ID){
+      // 未归属项目固定在最后：拖到它上面 = 移到项目列表末尾
+      over.classList.add("drop-before");
+      targetGid=NOGRP_ID; place="end";
+      return;
+    }
+    const r=over.getBoundingClientRect();
+    place=(e.clientY<r.top+r.height/2)?"before":"after";
+    over.classList.add(place==="before"?"drop-before":"drop-after");
+    targetGid=over.dataset.gid;
+  });
+  const end=e=>{
+    if(!dragging) return;
+    const gid=dragging.dataset.gid;
+    dragging.classList.remove("dragging");
+    clearMarks();
+    try{ if(gripEl) gripEl.releasePointerCapture(e.pointerId); }catch(_){}
+    dragging=null; gripEl=null;
+    const tg=targetGid, pl=place; targetGid=null;
+    if(!tg||tg===gid) return;
+    if(moveProject(gid,tg,pl)){ render(); save(); }
+  };
+  wrap.addEventListener("pointerup",end);
+  wrap.addEventListener("pointercancel",end);
+}
+bindGroupDrag();
 function closeOverlay(id){document.getElementById(id).classList.remove("show");}
 document.querySelectorAll("[data-close]").forEach(b=>b.onclick=()=>closeOverlay(b.dataset.close));
 document.querySelectorAll(".overlay").forEach(o=>o.onclick=e=>{if(e.target===o)o.classList.remove("show");});
@@ -1161,12 +1528,19 @@ function toggleStatusFields(forceDefault){
   const el=document.getElementById("t_closed_at");
   if(closed && (forceDefault || !el.value)) el.value=localNowInput();
   if(!closed) el.value="";
+  // 已完成/已终止：计划截止、重要紧急程度、给谁干与本次操作无关，收起来省一屏
+  ["fieldDue","fieldIu","fieldAssignee"].forEach(id=>{
+    const f=document.getElementById(id);
+    if(f) f.style.display=closed?"none":"";
+  });
 }
 document.getElementById("t_status").onchange=()=>toggleStatusFields(true);
 
 function renderLog(t){
   const wrap=document.getElementById("logWrap"), box=document.getElementById("t_log");
   const log=(t&&Array.isArray(t.progress_log))?t.progress_log:[];
+  const cnt=document.getElementById("traceCount");
+  if(cnt) cnt.textContent=log.length?` · 进度记录 ${log.length} 条`:"";
   if(!log.length){wrap.style.display="none";box.innerHTML="";return;}
   wrap.style.display="block";
   box.innerHTML=log.slice().reverse().map(e=>`<div class="item"><span class="at">${esc(e.at||"")}</span>${esc(e.text||"")}</div>`).join("");
@@ -1195,6 +1569,7 @@ function openTaskModal(t){
   if(t){
     document.getElementById("t_title").value=t.title||"";
     document.getElementById("t_proj").value=t.project||"";
+    document.getElementById("t_assignee").value=t.assignee||"";
     document.getElementById("t_iu").value=t.importance_urgency||IU[0];
     document.getElementById("t_status").value=t.status||TASK_STATUS[0];
     document.getElementById("t_reason").value=t.terminate_reason||"";
@@ -1204,11 +1579,43 @@ function openTaskModal(t){
     document.getElementById("t_progress").value=t.progress||"";
   }else{
     document.getElementById("t_proj").selectedIndex=0;
+    document.getElementById("t_assignee").selectedIndex=0;
     document.getElementById("t_status").selectedIndex=0;
     document.getElementById("t_iu").selectedIndex=0;
   }
-  toggleStatusFields(false);renderLog(t);openOverlay("taskOverlay");
+  toggleStatusFields(false);renderLog(t);
+  const meta=document.getElementById("taskMeta");
+  if(meta){
+    const bits=[];
+    if(t&&t.project) bits.push("项目："+projName(t.project));
+    if(t&&t.source_req) bits.push("来源："+t.source_req);
+    if(t&&t.created_at) bits.push("建于 "+String(t.created_at).slice(5,16));
+    meta.textContent=bits.length?bits.join(" · "):(t?"手工录入 · 无来源需求":"新建一条事项");
+  }
+  const src=document.getElementById("traceSrc");
+  if(src) src.textContent=t&&t.source_req
+    ? "来源需求："+t.source_req+"（自动登记；原文出处在备注里）"
+    : "无来源需求（手工录入）";
+  const del=document.getElementById("taskDelete");
+  if(del){
+    del.style.display=t?"":"none";
+    del.onclick=()=>{
+      if(!t||!confirm("确认删除该事项？进度记录会一并删除。"))return;
+      editingTask=null;closeOverlay("taskOverlay");delTask(t.id);
+    };
+  }
+  const det=document.querySelector("#taskOverlay .trace");
+  if(det) det.open=false;
+  openOverlay("taskOverlay");
 }
+document.addEventListener("keydown",e=>{
+  const o=document.getElementById("taskOverlay");
+  if(!o||!o.classList.contains("show"))return;
+  if(e.key==="Escape"){e.preventDefault();closeOverlay("taskOverlay");}
+  else if((e.ctrlKey||e.metaKey)&&e.key==="Enter"){
+    e.preventDefault();document.getElementById("t_save").click();
+  }
+});
 document.getElementById("addTask").onclick=()=>openTaskModal(null);
 function addTaskFor(projId){
   openTaskModal(null);
@@ -1226,7 +1633,9 @@ document.getElementById("t_save").onclick=async()=>{
   if(status==="已终止"&&!reason){alert("请填写终止原因");document.getElementById("t_reason").focus();return;}
   const closedAt=CLOSED.includes(status)
     ? ((document.getElementById("t_closed_at").value||"").trim()||localNowInput()) : "";
-  const obj={title,project:document.getElementById("t_proj").value,importance_urgency:document.getElementById("t_iu").value,
+  const obj={title,project:document.getElementById("t_proj").value,
+    assignee:document.getElementById("t_assignee").value,
+    importance_urgency:document.getElementById("t_iu").value,
     status,due:document.getElementById("t_due").value,note:document.getElementById("t_note").value};
 
   if(editingTask){
@@ -1311,6 +1720,7 @@ safeBind("sortKey","onchange",()=>{sortKey=document.getElementById("sortKey").va
 safeBind("sortDir","onclick",()=>{sortDir=sortDir==="asc"?"desc":"asc";render();});
 safeBind("clearFilterBtn","onclick",()=>{filterProject=null;render();});
 safeBind("viewToggle","onclick",()=>setView(viewMode==="card"?"table":"card"));
+safeBind("denseToggle","onclick",()=>setDense(dense==="tight"?"comfy":"tight"));
 safeBind("cfApply","onclick",applyColumnFilter);
 safeBind("cfClear","onclick",clearColumnFilter);
 document.addEventListener("click",e=>{
@@ -1320,15 +1730,19 @@ document.addEventListener("click",e=>{
   }
 });
 
-/* ========== 五页卡（2026-11-07 老黄设四页卡，11-09 加「执行中」）：追问 / 待审 / 事项管理 / 待阅 / 执行中 ========== */
+/* ========== 六页卡（2026-11-07 四页卡，11-09 加「执行中」，11-11 加「已完成」） ========== */
 let pendingItems=[];
+let allPendingItems=[];  // /api/pending 的原始全量（含终态卡），「已完成」页卡用它
 let runningData=null;   // 「执行中」页卡数据，来自 /api/running
+let doneFilter="all", doneQuery="", doneType="", doneProj="", _lastAllJSON="";
 const TAB_META={
+  today: {title:"☀️ 今天该干什么",name:"今天",empty:""},
   ask:   {title:"❓ 追问队列",name:"追问队列",empty:"暂时没有要你补充的追问。新素材进来后会自动出现在这里，并按第 1 轮 / 第 2 轮分组。"},
   review:{title:"📝 待审队列",name:"待审队列",empty:"暂时没有待确认的需求稿。你在追问里判完类型后，结果会放这里；你点确认才开工，不会自动往下跑。"},
   read:  {title:"📖 待阅队列",name:"待阅队列",empty:"暂时没有待阅读的产出。AI 干完活以后，产出全文会出现在这里，可直接看、批阅通过，或写意见让它重做。"},
   tasks: {title:"🗂 事项管理",name:"事项管理",empty:""},
-  running:{title:"⚙️ 后台执行中",name:"执行中",empty:""}
+  running:{title:"⚙️ 后台执行中",name:"执行中",empty:""},
+  done:  {title:"✅ 已完成",name:"已完成",empty:""}
 };
 const TAB_KEY="wb_active_tab", SEEN_KEY="wb_seen_tabs", RAW_KEY="wb_raw_open";
 let activeTab=localStorage.getItem(TAB_KEY)||"";
@@ -1384,7 +1798,9 @@ function setTab(tab){
   if(tp) tp.style.display=tab==="tasks"?"":"none";
   if(hd) hd.style.display=tab==="tasks"?"":"none";
   renderPending();
+  if(tab==="today") renderToday();
   if(tab==="running") loadRunning();
+  if(tab==="done") renderDone();
 }
 
 async function loadPending(force){
@@ -1392,16 +1808,24 @@ async function loadPending(force){
     const r=await fetch("/api/pending",{cache:"no-store"});
     if(!r.ok) throw new Error("HTTP "+r.status);
     const d=await r.json();
-    pendingItems=(d.items||[]).filter(x=>x.status==="pending");
+    allPendingItems=d.items||[];                       // 全量留给「已完成」页卡
+    pendingItems=allPendingItems.filter(x=>x.status==="pending");
   }catch(e){ return; }
   // 数据没变就不重绘列表：否则正在展开的原文、正在填的内容会被轮询冲掉
   const snap=JSON.stringify(pendingItems), changed=(snap!==_lastPendingJSON);
   _lastPendingJSON=snap;
+  // 终态数据有变化才重绘「已完成」，避免 10 秒轮询把正在展开的产出区冲掉
+  const allSnap=JSON.stringify(allPendingItems);
+  if(allSnap!==_lastAllJSON){ _lastAllJSON=allSnap; renderDone(); }
   // 首次进来自动落在有东西要处理的页卡，之后记住上次所在页卡
   if(!TAB_META[activeTab]){
-    const b={ask:0,review:0,read:0};
-    pendingItems.forEach(it=>{ const k=tabOf(it); if(k in b) b[k]++; });
-    setTab(b.ask?"ask":(b.review?"review":(b.read?"read":"tasks")));
+    // 首次打开（本地还没记住页卡）先落在「今天」；老用户记住的页卡一律不打扰
+    if(!localStorage.getItem(TAB_KEY)){ setTab("today"); }
+    else{
+      const b={ask:0,review:0,read:0};
+      pendingItems.forEach(it=>{ const k=tabOf(it); if(k in b) b[k]++; });
+      setTab(b.ask?"ask":(b.review?"review":(b.read?"read":"tasks")));
+    }
   }
   if(force||changed) renderPending();
 }
@@ -1439,6 +1863,52 @@ function pendLegacyCard(it){
     </div>`;
 }
 
+/* 2026-11-11 C2：「今天」首页。只读现有数据，不改状态、不新增接口。
+   老黄 20 条未完成里一条都没截止日期，所以「未设截止」也要列出来提醒补，
+   不然今日聚焦永远空着。 */
+function renderToday(){
+  const box=document.getElementById("todayBody"); if(!box) return;
+  const CLOSED_L=["已完成","已终止"];
+  const open=(state.tasks||[]).filter(t=>CLOSED_L.indexOf(t.status)<0);
+  const today=new Date().toISOString().slice(0,10);
+  const rank={"已逾期":0,"今天到期":1,"7 天内":2,"未设截止":3,"以后":4};
+  const rows=open.map(t=>{
+    const due=String(t.due||""); let g="未设截止",days=null;
+    if(due){
+      const d=new Date(due.slice(0,10)+"T00:00:00");
+      days=Math.round((d-new Date(today+"T00:00:00"))/86400000);
+      g=days<0?"已逾期":(days===0?"今天到期":(days<=7?"7 天内":"以后"));
+    }
+    return {t,g,days};
+  }).sort((a,b)=>(rank[a.g]-rank[b.g])
+          ||((a.days==null?999:a.days)-(b.days==null?999:b.days)));
+  const od=rows.filter(x=>x.g==="已逾期").length, noDue=rows.filter(x=>x.g==="未设截止").length;
+  const nAsk=pendingItems.filter(x=>tabOf(x)==="ask").length;
+  const nReview=pendingItems.filter(x=>tabOf(x)==="review").length;
+  const nRead=pendingItems.filter(x=>tabOf(x)==="read").length;
+  const items=rows.slice(0,12).map(x=>{
+    const t=x.t;
+    const due=t.due?`📅 ${esc(t.due)}`:"📅 未设截止";
+    const who=t.assignee?` · 👤 ${esc(ASSIGNEE_NAME[t.assignee]||t.assignee)}`:"";
+    return `<div class="today-item${x.g==="已逾期"?" od":""}">
+      <div class="g">${esc(x.g)}${x.days!=null?`（${x.days<0?"逾期 "+(-x.days)+" 天":x.days===0?"就是今天":x.days+" 天后"}）`:""}</div>
+      <div>${esc(t.title||"")}</div>
+      <div class="today-sub">${due}${who} · ${esc(t.status||"")}</div></div>`;
+  }).join("")||'<div class="today-item">当前没有未完成的事项。</div>';
+  box.innerHTML=`<div class="today-panel">
+    <h3>未完成事项 ${open.length} 条</h3>
+    <div class="today-sub">已逾期 <b>${od}</b> 条 · 没填截止日期 <b>${noDue}</b> 条。
+      没填日期的也列在下面，方便顺手补一个；补完这里才会真正变成行动清单。
+      需求批阅通过后系统会自动登记一条事项，默认今天 +7 天截止，可撤销。</div>
+    <div class="today-grid">${items}</div>
+    <div class="today-jump">
+      <button class="btn sm ghost" onclick="setTab('ask')">❓ 去追问队列（${nAsk}）</button>
+      <button class="btn sm ghost" onclick="setTab('review')">📝 去待审队列（${nReview}）</button>
+      <button class="btn sm ghost" onclick="setTab('read')">📖 去待阅队列（${nRead}）</button>
+      <button class="btn sm ghost" onclick="setTab('tasks')">🗂 打开事项管理</button>
+    </div></div>`;
+}
+
 function renderPending(){
   const wrap=document.getElementById("pendingWrap"), list=document.getElementById("pendList"),
         cnt=document.getElementById("pendCount"), title=document.getElementById("pendTitle"),
@@ -1448,6 +1918,8 @@ function renderPending(){
   pendingItems.forEach(it=>{ (buckets[tabOf(it)]||buckets.review).push(it); });
   const openTasks=(state.tasks||[]).filter(t=>CLOSED.indexOf(t.status)<0).length;
   const counts={ask:buckets.ask.length,review:buckets.review.length,read:buckets.read.length,tasks:openTasks};
+  const tdyBadge=document.getElementById("tabTodayCount");
+  if(tdyBadge) tdyBadge.textContent=String(buckets.ask.length+buckets.review.length+buckets.read.length+openTasks);
   ["ask","review","tasks","read"].forEach(k=>{
     const el=document.getElementById("tab"+k.charAt(0).toUpperCase()+k.slice(1)+"Count");
     if(!el) return;
@@ -1464,8 +1936,11 @@ function renderPending(){
   if(rBadge) rBadge.textContent=((runningData&&runningData.items)||[]).length;
   if(!TAB_META[activeTab]) activeTab="review";
   const tp=document.getElementById("taskPanel"), hd=document.getElementById("headerOps"),
-        rp=document.getElementById("runningPanel");
-  if(activeTab==="tasks"||activeTab==="running"){
+        rp=document.getElementById("runningPanel"), dp=document.getElementById("donePanel"),
+        tdy=document.getElementById("todayPanel");
+  if(tdy) tdy.classList.toggle("hide",activeTab!=="today");
+  if(activeTab==="today") renderToday();
+  if(activeTab==="tasks"||activeTab==="running"||activeTab==="done"||activeTab==="today"){
     wrap.classList.add("hide");
     list.innerHTML="";
     if(empty) empty.classList.add("hide");
@@ -1473,10 +1948,12 @@ function renderPending(){
     if(tp) tp.style.display=activeTab==="tasks"?"":"none";
     if(hd) hd.style.display=activeTab==="tasks"?"":"none";
     if(rp) rp.classList.toggle("hide",activeTab!=="running");
+    if(dp) dp.classList.toggle("hide",activeTab!=="done");
     return;
   }
   if(tp) tp.style.display="none"; if(hd) hd.style.display="none";
   if(rp) rp.classList.add("hide");
+  if(dp) dp.classList.add("hide");
   wrap.classList.remove("hide");
   if(title) title.textContent=TAB_META[activeTab].title;
   let items=buckets[activeTab]||[];
@@ -1576,6 +2053,225 @@ function renderRunning(){
   }
 }
 
+/* ========== 已完成页卡（2026-11-11 老黄：处理完的需求要能回头找资料） ==========
+   数据源：/api/pending 原本就返回全量卡片（含终态），旧逻辑只取 status=pending。
+   这里只做展示：不改状态、不写台账、不新增后端接口，刷新页面即可生效。
+   产出全文复用现有 /api/req_output + /preview.html（Excel 走 /api/req_sheet）。 */
+const DONE_TAGS={
+  approved:{label:"✅ 批阅通过",cls:"approved"},
+  archived:{label:"📦 直接归档",cls:"archived"},
+  rejected:{label:"✕ 已撤回",cls:"rejected"}
+};
+/* 2026-11-11 老黄：已完成页再加两个筛选维度——按类型（会议纪要 / 需求处理 / …）
+   和按项目（超哥需求 / 企业AI工作台 / …）。类型从 route + 产出特征推出来，
+   项目取需求稿里的 project 字段；都不改后端，纯前端归类。 */
+const DONE_TYPES={
+  minutes:{label:"📝 会议纪要"},
+  req:{label:"📋 需求处理"},
+  summary:{label:"📄 内容总结"},
+  dispatch:{label:"🗂 纪要分流"},
+  archive:{label:"📦 直接归档"}
+};
+function doneTypeOf(it){
+  if(it.dispatch_counts) return "dispatch";          // 纪要分流归档的母单
+  const r=String(it.route||"");
+  if(r==="minutes") return "minutes";
+  if(r==="summary") return "summary";
+  if(r==="archive") return "archive";
+  if(r==="extract") return "req";
+  // 老单没记 route：产出/标题里带「纪要」的算会议纪要；
+  // REQ-* 是走过需求流水线的需求处理；pr* 老飞书单算直接归档
+  const hay=String(it.output_files||"")+" "+doneTitle(it);
+  if(hay.indexOf("纪要")>=0) return "minutes";
+  return String(it.id||"").startsWith("REQ-")?"req":"archive";
+}
+function doneProjOf(it){
+  return String((it.draft&&it.draft.project)||"").trim();
+}
+function doneItems(){
+  return allPendingItems.filter(x=>DONE_TAGS[x.status])
+    .sort((a,b)=>String(doneAt(b)).localeCompare(String(doneAt(a))));
+}
+function doneAt(it){
+  const r=it.review||{};
+  return r.at||it.redo_finished_at||it.created_at||"";
+}
+function doneTitle(it){
+  return it.title||(it.draft&&it.draft.title)||it.id||"（未命名）";
+}
+function doneNote(it){
+  const r=it.review||{};
+  return [r.note,r.reason,it.archive_note].filter(x=>x&&String(x).trim()).join(" · ");
+}
+function doneHay(it){
+  return [doneTitle(it),it.id,it.source_file,it.executor_label,it.route_label,
+          it.output_files,it.output_dir,doneNote(it),
+          (it.draft&&it.draft.deliverable)||""].join(" ").toLowerCase();
+}
+function doneCard(it){
+  // 2026-11-11 纪要分流进已完成：不能跟「整份归档」混成同一个标签，
+  // 否则老黄看不出这份是「出过纪要、分流完了」还是「原样归档」。
+  const tag=it.dispatch_counts
+    ? {label:"🗂 已分流归档",cls:"archived"}
+    : (DONE_TAGS[it.status]||{label:String(it.status||"已处理"),cls:"archived"});
+  const files=String(it.output_files||"").split(/\s+/).filter(Boolean);
+  const isReq=String(it.id||"").startsWith("REQ-");
+  const note=doneNote(it);
+  const deliverable=(it.draft&&it.draft.deliverable)||"";
+  return `<div class="done-card ${tag.cls}" data-id="${esc(it.id)}">
+    <div class="done-top">
+      <span class="done-tag ${tag.cls}">${tag.label}</span>
+      <span class="done-when">${esc(String(doneAt(it)||"—"))}</span>
+    </div>
+    <div class="done-title">${esc(String(doneTitle(it)))}</div>
+    <div class="done-id">${esc(String(it.id||""))}${it.executor_label?" · "+esc(String(it.executor_label))+" 出的稿":""}${it.route_label?" · "+esc(String(it.route_label)):""}</div>
+    ${it.source_file?`<div class="done-line">来源素材：<b>${esc(String(it.source_file))}</b></div>`:""}
+    ${it.dispatch_counts?`<div class="done-line">分流结果：只归档 ${esc(String(it.dispatch_counts.archive||0))} 条 · 落事项 ${esc(String(it.dispatch_counts.task||0))} 条 · 转需求 ${esc(String(it.dispatch_counts.req||0))} 条${(it.child_reqs||[]).length?"（子需求："+esc(String((it.child_reqs||[]).join("、")))+"）":""}</div>`:""}
+    ${deliverable?`<div class="done-line">交付物：${esc(String(deliverable))}</div>`:""}
+    ${note?`<div class="done-note">当时记的话：${esc(note)}</div>`:""}
+    <div class="done-meta">
+      <span>建档：${esc(String(it.created_at||"—"))}</span>
+      ${it.output_dir?`<span>产出目录：${esc(String(it.output_dir))}</span>`:""}
+      ${files.length?`<span>记录的文件：${files.length} 个</span>`:""}
+    </div>
+    <div class="done-ops">
+      <button class="btn sm ghost" data-done-act="title" data-id="${esc(it.id)}">✎ 改标题</button>
+      ${isReq?`<button class="btn sm ghost" data-done-act="out" data-id="${esc(it.id)}">📂 查看产出</button>`:""}
+      ${it.output_dir?`<button class="btn sm ghost" data-done-act="copy" data-path="${esc(String(it.output_dir))}">📋 复制目录路径</button>`:""}
+    </div>
+    ${isReq?`<div class="done-out hide" id="doneOut_${esc(it.id)}"></div>`:""}
+  </div>`;
+}
+function renderDone(){
+  const panel=document.getElementById("donePanel"), list=document.getElementById("doneList"),
+        sum=document.getElementById("doneSummary"), chips=document.getElementById("doneChips"),
+        empty=document.getElementById("doneEmpty"), cnt=document.getElementById("doneCount"),
+        badge=document.getElementById("tabDoneCount");
+  if(!panel||!list) return;
+  const all=doneItems();
+  const counts={all:all.length,
+    approved:all.filter(x=>x.status==="approved").length,
+    archived:all.filter(x=>x.status==="archived").length,
+    rejected:all.filter(x=>x.status==="rejected").length};
+  if(cnt) cnt.textContent=all.length;
+  if(badge) badge.textContent=all.length;
+  // 2026-11-11 老黄：红框圈的那三个统计块，他当成筛选点了，结果没反应——
+  // 因为原来只是 span。现在这一行本身就是筛选条（含「全部」），下面那组重复的按钮清空。
+  const defs=[["all","全部"],["approved","✅ 批阅通过"],["archived","📦 直接归档"],["rejected","✕ 已撤回"]];
+  if(sum) sum.innerHTML=`<span class="done-sum-txt">一共 <b>${all.length}</b> 条已处理完的需求</span>`
+    +defs.map(([k,l])=>`<button type="button" class="done-chip${k==="all"?"":" "+k}${doneFilter===k?" active":""}" data-done-filter="${k}">${l} ${counts[k]}</button>`).join("");
+  if(chips) chips.innerHTML="";
+  // 类型 / 项目两个下拉：选项按当前全量数据现算（带条数），选中值保持不变
+  const tSel=document.getElementById("doneTypeSel"), pSel=document.getElementById("doneProjSel");
+  const projOf=x=>doneProjOf(x)||"（未标项目）";
+  if(tSel){
+    const tc={}; all.forEach(x=>{ const t=doneTypeOf(x); tc[t]=(tc[t]||0)+1; });
+    const tKeys=Object.keys(DONE_TYPES).filter(k=>tc[k]);
+    if(doneType&&!tKeys.includes(doneType)) doneType="";
+    tSel.innerHTML=`<option value="">全部类型 ${all.length}</option>`
+      +tKeys.map(k=>`<option value="${k}"${doneType===k?" selected":""}>${DONE_TYPES[k].label} ${tc[k]}</option>`).join("");
+  }
+  if(pSel){
+    const pc={}; all.forEach(x=>{ const p=projOf(x); pc[p]=(pc[p]||0)+1; });
+    const pKeys=Object.keys(pc).sort((a,b)=>pc[b]-pc[a]);
+    if(doneProj&&!pKeys.includes(doneProj)) doneProj="";
+    pSel.innerHTML=`<option value="">全部项目 ${all.length}</option>`
+      +pKeys.map(k=>`<option value="${esc(k)}"${doneProj===k?" selected":""}>📁 ${esc(k)} ${pc[k]}</option>`).join("");
+  }
+  const q=doneQuery.trim().toLowerCase();
+  const items=all.filter(x=>(doneFilter==="all"||x.status===doneFilter)
+    &&(!doneType||doneTypeOf(x)===doneType)
+    &&(!doneProj||projOf(x)===doneProj)
+    &&(!q||doneHay(x).indexOf(q)>=0));
+  list.innerHTML=items.map(doneCard).join("");
+  if(empty){
+    if(items.length) empty.classList.add("hide");
+    else{
+      empty.textContent=all.length?"没找到匹配的记录。换个关键词，或把类型 / 项目 / 标签筛选调回「全部」。":"还没有处理完的需求。批阅通过或归档后，记录会自动出现在这里。";
+      empty.classList.remove("hide");
+    }
+  }
+}
+async function loadDoneOutputs(id){
+  const box=document.getElementById("doneOut_"+id);
+  if(!box) return;
+  if(box.dataset.loaded){ box.classList.toggle("hide"); return; }
+  box.classList.remove("hide");
+  box.innerHTML='<span style="color:#6b7280;font-size:12px;">正在找当时的产出文件…</span>';
+  try{
+    const r=await fetch("/api/req_output?id="+encodeURIComponent(id),{cache:"no-store"});
+    const j=await r.json();
+    const files=j.files||[];
+    if(!j.ok||!files.length){
+      const it=allPendingItems.find(x=>x.id===id)||{};
+      const raw=String(it.output_files||"").split(/\s+/).filter(Boolean);
+      box.innerHTML='<div class="done-note">这条需求当时记录的产出文件没有留在可在线打开的位置。'
+        +(it.output_dir?`<br>原路径：<span class="done-path">${esc(String(it.output_dir))}</span>`:"")
+        +(raw.length?`<br>当时记录的文件名：${esc(raw.join("、"))}`:"")+'</div>';
+      box.dataset.loaded="1";
+      return;
+    }
+    const link=f=>f.sheet
+      ? `/api/req_sheet?id=${encodeURIComponent(id)}&file=${encodeURIComponent(f.name)}`
+      : `/preview.html?id=${encodeURIComponent(id)}&file=${encodeURIComponent(f.name)}`;
+    const must=(j.guide||{}).must_read;
+    const rows=files.map(f=>`<div class="done-file"><span>${f.name===must?"⭐ ":"📄 "}${esc(f.name)}</span>`
+      +(f.preview?`<a href="${link(f)}" target="_blank" rel="noopener">${f.sheet?"📊 打开表格网页版":"📖 打开全文"}</a>`
+                 :'<span style="font-size:11px;color:#6b7280">（非文本，按目录路径找）</span>')
+      +`</div>`).join("");
+    box.innerHTML=`<div class="done-file" style="border-bottom:0;font-weight:600">共 ${files.length} 个文件${j.truncated?"（只列前 50 个）":""}${must?" · ⭐ 标记的先看":""}</div>`+rows;
+    box.dataset.loaded="1";
+  }catch(e){ box.innerHTML='<div class="done-note">产出加载失败：'+esc(String(e.message||e))+'</div>'; }
+}
+/* 2026-11-11 老黄：已完成卡的标题要能再次修改（当时起名随手，事后找资料认不出）。
+   只改显示名：不动 status / review / 产出，也不重跑分析。 */
+function editDoneTitle(id){
+  const it=allPendingItems.find(x=>x.id===id);
+  if(!it) return;
+  const cur=String(doneTitle(it));
+  openNote({title:"改标题",
+    hint:"只改显示名，不动状态、不重跑、不删产出。改成「日期 + 主题 + 谁说的」这类更好找。",
+    value:cur,placeholder:"例如：11-07 制造业 Agent 规划（超哥）",
+    okText:"保存标题"},val=>{
+    const t=String(val||"").replace(/[\r\n]+/g," ").trim();
+    if(!t||t===cur) return;
+    fetch("/api/req_title",{method:"POST",headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({id:id,title:t})})
+      .then(r=>r.json()).then(j=>{
+        if(!j.ok) throw new Error(j.error||"保存失败");
+        it.title=j.title;
+        if(it.draft) it.draft.title=j.title;
+        _lastAllJSON="";          // 让轮询重新比对，别用旧快照把新标题盖回去
+        renderDone();
+        showPendMsg("标题已改成："+j.title);
+      }).catch(err=>alert("改标题失败："+err.message));
+  });
+}
+/* 页卡条会换行（窄屏两行），高度不是固定值：实测后写进 --tabsH，
+   已完成页的吸顶条跟着它走，不会压在页卡条底下或被顶开一条缝。 */
+function syncTabsH(){
+  const t=document.getElementById("wbTabs");
+  // 元素还没上屏 / 非浏览器环境（node 冒烟桩）拿不到几何信息时安静返回，
+  // 不能让整段脚本初始化炸掉（2026-11-11 回归测试发现）
+  if(!t || typeof t.getBoundingClientRect!=="function") return;
+  const rect=t.getBoundingClientRect()||{};
+  const h=Math.round(rect.height||0), root=document.documentElement;
+  if(h>0 && root && root.style && typeof root.style.setProperty==="function")
+    root.style.setProperty("--tabsH",h+"px");
+}
+syncTabsH();
+window.addEventListener("resize",syncTabsH);
+window.addEventListener("load",syncTabsH);
+if(window.ResizeObserver){
+  try{ new ResizeObserver(syncTabsH).observe(document.getElementById("wbTabs")); }catch(e){}
+}
+const _doneSearchEl=document.getElementById("doneSearch");
+if(_doneSearchEl) _doneSearchEl.addEventListener("input",e=>{ doneQuery=e.target.value||""; renderDone(); });
+const _doneTypeEl=document.getElementById("doneTypeSel");
+if(_doneTypeEl) _doneTypeEl.addEventListener("change",e=>{ doneType=e.target.value||""; renderDone(); });
+const _doneProjEl=document.getElementById("doneProjSel");
+if(_doneProjEl) _doneProjEl.addEventListener("change",e=>{ doneProj=e.target.value||""; renderDone(); });
+
 /* 追问队列：按第 1 轮 / 第 2 轮…分组，另给一组筛选 chips（老黄 17:17 追加） */
 function renderRoundBar(items,rounds){
   const groups={};
@@ -1659,15 +2355,96 @@ function restoreAskDrafts(){
     const dr=askDrafts[box.dataset.dk]; if(!dr) return;
     const ta=box.querySelector(".pend-answer-ta");
     if(ta&&dr.text!=null&&ta.value!==dr.text) ta.value=dr.text;
-    const sel=box.querySelector(".pend-answer-route-sel");
-    if(sel&&dr.route&&sel.value!==dr.route) sel.value=dr.route;
   });
 }
 
+/* 2026-11-12 进门免判定：素材进门自动出纪要，人只在分流卡出场。
+   这张卡只剩一个用途——出纪要失败后的兜底重试卡（intake_error 有值）。 */
+function pendIntakeCard(it){
+  const sug=it.intake_suggest||{};
+  const doc=sug.doc_kind||"summary";
+  const err=it.intake_error||"";
+  const docOpts=[["minutes","会议纪要"],
+                 ["chat_digest","微信聊天 · 内容汇总与精髓提炼"],
+                 ["summary","内容总结"],["essence","精髓提炼"]];
+  const opt=(list,cur)=>list.map(([v,l])=>`<option value="${v}"${v===cur?" selected":""}>${esc(l)}</option>`).join("");
+  return `<div class="pend-card req intake" data-id="${esc(it.id)}" data-kind="req_intake">
+    <div class="pend-top"><span class="pill" style="background:#2f6fed;color:#fff;">${err?"出纪要失败 · 一键重试":"重试出纪要"}</span>
+      <span class="pend-src">${esc(it.id)}${it.created_at?" · "+esc(String(it.created_at).slice(5,16)):""}</span></div>
+    <div class="pend-title">${esc(it.title||it.source_file||"新素材")}</div>
+    <div class="intake-lead">📄 来源：<b>${esc(it.source_file||"")}</b><br>
+      ${err?`⚠️ <b>${esc(err)}</b><br>`:""}
+      素材没丢。点下面的按钮直接重试出纪要；出完照旧给你分流卡，
+      逐条定「只归档 / 落事项 / 转需求」。${sug.doc_kind_label?"<br>出稿形态可换（重试时生效）。":""}</div>
+    <div class="intake-fields">
+      <div><label>出稿形态（重试时生效）</label>
+        <select data-f="intake_doc">${opt(docOpts,doc)}</select></div>
+    </div>
+    <div class="pend-ops">
+      <button class="btn sm" data-act="intake_submit">↻ 重试出纪要</button>
+    </div>
+  </div>`;
+}
+
+/* 2026-11-11 纪要分流卡：纪要已经出好，这里只做一件事——
+   老黄看着纪要，逐条给去向。不再让他「先猜整份要干什么」。 */
+function pendDispatchCard(it){
+  const d=it.dispatch||{}, items=Array.isArray(d.items)?d.items:[];
+  const who=Array.isArray(d.assignee_options)?d.assignee_options:[["","未指定"]];
+  const lbl={archive:"只归档",task:"落事项",req:"转需求",...(d.labels||{})};
+  const whoOpt=(cur)=>who.map(([v,l])=>`<option value="${esc(v)}"${v===cur?" selected":""}>${esc(l)}</option>`).join("");
+  const rows=items.map((x,i)=>{
+    const no=String(x.no||("Q"+(i+1))), r=["archive","task","req"].includes(x.route)?x.route:"archive",
+          nm=`dsp_${it.id}_${no}`;
+    return `<div class="disp-item${r!=="archive"?" on-"+r:""}" data-no="${esc(no)}" data-title="${esc(x.title||"")}" data-quote="${esc(x.quote||"")}">
+      <div class="disp-h"><span class="disp-no">${esc(no)}</span>
+        <span class="disp-title">${esc(x.title||"")}</span></div>
+      ${x.quote?`<div class="disp-quote">原文：${esc(x.quote)}</div>`:""}
+      ${x.context?`<div class="disp-ctx">📌 口径/背景（转需求时带进需求背景）：${esc(x.context)}</div>`:""}
+      ${(x.todos&&x.todos.length)?`<div class="disp-todos">📋 名下待办 ${x.todos.length} 条（选「落事项/转需求」时自动进事项管理；选「只归档」则连待办一起留在纪要）：<span class="disp-todo">${x.todos.map(t=>"· "+esc(t)).join('</span><span class="disp-todo">')}</span></div>`:""}
+      <div class="disp-ops">
+        <label><input type="radio" name="${esc(nm)}" value="archive"${r==="archive"?" checked":""}> 只归档</label>
+        <label><input type="radio" name="${esc(nm)}" value="task"${r==="task"?" checked":""}> 落事项</label>
+        <label><input type="radio" name="${esc(nm)}" value="req"${r==="req"?" checked":""}> 转需求</label>
+        <select class="disp-who" data-f="who"${r==="archive"?" disabled":""}>${whoOpt(x.who||"")}</select>
+      </div>
+    </div>`;
+  }).join("");
+  const nA=items.filter(x=>x.route==="archive").length;
+  return `<div class="pend-card req intake" data-id="${esc(it.id)}" data-kind="req_dispatch">
+    <div class="pend-top"><span class="pill" style="background:#2f6fed;color:#fff;">纪要分流 · 逐条定去向</span>
+      <span class="pend-src">${esc(it.id)}${it.created_at?" · "+esc(String(it.created_at).slice(5,16)):""}</span></div>
+    <div class="pend-title">${esc(it.title||it.source_file||"内容纪要")}</div>
+    <div class="disp-head">📄 纪要已出：<b>${esc(d.file||"（见产出目录）")}</b>｜形态：<b>${esc(d.doc_kind_label||"内容纪要")}</b>
+      ｜共 <b>${items.length}</b> 件事待分流${d.project_name?"｜项目："+esc(d.project_name):""}<br>
+      已按「一件事一条」归并（步骤、口径都挂在事下面，不再摊成碎条）。AI 建议（默认 ${nA} 件只归档）：
+      <b>只归档</b>＝连名下待办一起留在纪要里不动；<b>落事项</b>＝进事项管理；
+      <b>转需求</b>＝走追问→评审→派活→批阅。
+      ${items.length?"选「落事项/转需求」的事，名下待办会自动进事项管理；一件都没选「转需求」也可以，纯粹留档。" : "模型没拆出可分流的事，可能是素材本身没有待办：整份归档即可。"}</div>
+    ${items.length?`<div class="disp-bar">
+      <span>批量：</span>
+      <button class="btn sm ghost" data-act="disp_all" data-route="archive">全部只归档</button>
+      <button class="btn sm ghost" data-act="disp_all" data-route="task">全部落事项</button>
+      <button class="btn sm ghost" data-act="disp_all" data-route="req">全部转需求</button>
+      <button class="btn sm ghost" data-act="disp_view">👁 看纪要全文</button>
+    </div>
+    <div class="disp-items">${rows}</div>`:`<div class="disp-bar"><button class="btn sm ghost" data-act="disp_view">👁 看纪要全文</button></div>`}
+    <div class="intake-note">名下待办在你选「落事项/转需求」后自动进事项管理（带原文出处和纪要编号，之后能一键升级为需求）；
+      转需求的事会生成子需求，独立追问/派活/批阅，随时追回这份纪要。纪要末尾会自动追加分流结果，文件本身就是最终档案。</div>
+    <div class="disp-out hide"></div>
+    <div class="pend-ops">
+      <button class="btn sm" data-act="dispatch_submit">✓ 确认分流</button>
+    </div>
+  </div>`;
+}
+
 function pendReqCard(it){
+  if((it.kind||"")==="req_intake") return pendIntakeCard(it);
+  if((it.kind||"")==="req_dispatch") return pendDispatchCard(it);
   const d=it.draft||{};
   const kind=it.kind||"req_review";
   const approval=kind==="approval", ask=kind==="req_ask";
+  const execAsk=ask && String(it.ask_source||"")==="exec";
   const rnd=roundOf(it), fresh=isFresh(it), rndMax=parseInt(it.round_max||3,10)||3;
   const rbadge=ask?`<span class="wb-round-badge${rnd>=rndMax?" r3":(rnd===2?" r2":"")}">第 ${rnd} / ${rndMax} 轮</span>`:"";
   const fromAsk=it.from_ask?`<div class="wb-from-ask">${esc(it.transition_note||"↳ 由你刚才回答的追问生成")}</div>`:"";
@@ -1678,7 +2455,9 @@ function pendReqCard(it){
   const pill=approval
     ?'<span class="pill" style="background:#2f6fed;color:#fff;">产出批阅</span>'
     :(ask
-      ?'<span class="pill" style="background:#8a5b00;color:#fff;">追问 · 等你补充</span>'
+      ?(execAsk
+        ?'<span class="pill" style="background:#6b3fa0;color:#fff;">执行追问 · AI 卡住了</span>'
+        :'<span class="pill" style="background:#8a5b00;color:#fff;">需求追问 · 等你补充</span>')
       :'<span class="pill" style="background:#BA7517;color:#fff;">需求确认</span>');
   let body="";
   if(approval){
@@ -1736,7 +2515,7 @@ function pendReqCard(it){
       <div class="pend-brief-actions"><button class="btn sm ghost" data-act="raw" data-id="${esc(it.id)}">核对：展开逐条原文全文</button>
         <span class="pend-ask-tip">概要只是索引；要核实具体某句，展开全文按关键词查找</span></div>
       <div class="pend-raw hide" id="raw_${esc(it.id)}"></div>
-      <div class="pend-brief-suggest">参考交付物：<b>${esc(b.suggest_deliverable||"一份内容总结")}</b> —— 只是提示，到底怎么处理由你在回答时选。</div>
+      <div class="pend-brief-suggest">参考交付物：<b>${esc(b.suggest_deliverable||"一份内容总结")}</b> —— 只是提示，最终以评审通过的需求稿为准。</div>
     </div>`;
     const gapHtml=it.material_gap?`<div class="pend-gap"><div class="pend-sec-k">素材缺口 · 原件没读到</div><div class="pend-sec-v">${esc(it.material_gap)}</div></div>`:"";
     const qsHtml=(qs.length?qs.map((q,i)=>{
@@ -1750,27 +2529,23 @@ function pendReqCard(it){
     const dk=askDk(it.id,rnd), dr=askDraft(dk);
     if(dr.text==null) dr.text=tpl;
     dr.tpl=tpl;
-    const lastPicked=(()=>{ let v=""; (it.ask_history||[]).forEach(h=>{ if(h&&h.route&&h.answer) v=h.route; }); return v; })();
-    const routeVal=dr.route||lastPicked||it.prev_route||"";
-    const routeOpts=ASK_ROUTES.map(r=>`<option value="${esc(r.v)}"${(routeVal?r.v===routeVal:r.sel)?" selected":""}>${esc(r.t)}</option>`).join("");
     const histHtml=noteHistoryHtml(it.ask_history||[]);
     const histBlock=histHtml?`<div class="pend-answer-hist">
       <button type="button" class="pend-answer-hist-btn">🕘 前几轮问了什么 / 你怎么答的（点开看）</button>
       <div class="pend-answer-hist-body hide">${histHtml}</div></div>`:"";
-    const rHist=(it.ask_history||[]).filter(h=>h&&h.route&&h.answer);
-    const rLine=rHist.map(h=>`第 ${esc(String(h.round||"?"))} 轮 → ${esc(ROUTE_NAME[h.route]||h.route)}`).join(" · ");
-    const prevNote=`<div class="pend-answer-prev">${rLine
-      ?`📌 前几轮你定的处理方式：${rLine}。下拉默认沿用上一轮，要改就直接选，改了会提示变更。`
-      :"📌 这是第 1 轮，本次选的处理方式从这轮开始记。"} <b>最终处理方式以最后一轮的提交为准</b>，本轮提交后会覆盖之前的选择。</div>`;
     const answerHtml=`<div class="pend-answer" data-dk="${esc(dk)}">
       <div class="pend-answer-t">✍️ 你的回答（按上面序号补，可换行慢慢写）<span class="wb-star">*</span></div>
       ${histBlock}
-      <div class="pend-answer-route">
-        <div class="pend-answer-t" style="margin:0 0 4px;">这份素材怎么处理（由你定，AI 不替你猜）<span class="wb-star">*</span></div>
-        <select class="pend-answer-route-sel">${routeOpts}</select>
-        ${prevNote}
-        <div class="pend-answer-change hide"></div>
-      </div>
+      ${execAsk
+        ?`<div class="pend-answer-route">
+            <div class="pend-answer-prev">⚙️ 这是<b>执行追问</b>：AI 写产出时卡住了，回答后会从中断处继续出稿，
+              不会回到需求分析。${esc(String(it.exec_ask_at||"").slice(5,16))} 发起，
+              30 分钟没答会按最保守口径继续并在产出里标「未核实」。</div>
+          </div>`
+        :`<div class="pend-answer-route">
+            <div class="pend-answer-prev">📌 处理方式不用在这里选：进门先出纪要，去向在分流卡上逐条定过。
+            这里只收你对本轮问题的回答。</div>
+          </div>`}
       <textarea class="pend-answer-ta" placeholder="按序号写你的回答…">${esc(dr.text)}</textarea>
       <div class="pend-answer-att">
         <div class="pend-answer-att-bar">
@@ -1783,12 +2558,14 @@ function pendReqCard(it){
       </div>
       <div class="pend-answer-ops">
         <button class="btn sm" data-act="answersubmit">✓ 提交回答</button>
-        <span class="pend-ask-tip">只有点「提交回答」才会发出去，敲回车不会误发；Ctrl+Enter 也可提交。选「直接归档」或「只要纪要 / 总结」时，回答框可以留空。每轮的处理类型都会记下，最终以最后一轮的提交为准。</span>
+        <span class="pend-ask-tip">只有点「提交回答」才会发出去，敲回车不会误发；Ctrl+Enter 也可提交。</span>
       </div>
     </div>`;
     body+=`<div class="pend-ask-split">
       <div class="pend-ask-left">
-        <div class="pend-ask-head">下面 <b>${qs.length}</b> 个是我拿不准的（第 ${esc(String(rnd))} / ${rndMax} 轮，每轮最多 5 问）${lastTip}。每条都标了原文依据；标「没找到出处」的多半是我自己推的，你可以直接判它不合理。</div>
+        <div class="pend-ask-head">${execAsk
+          ?`AI 执行到第 ${esc(String(rnd))} 轮卡住了，需要你拍板下面这 <b>${qs.length}</b> 个问题；答完直接从中断处继续出稿。`
+          :`下面 <b>${qs.length}</b> 个是我拿不准的（第 ${esc(String(rnd))} / ${rndMax} 轮，每轮最多 5 问）${lastTip}。每条都标了原文依据；标「没找到出处」的多半是我自己推的，你可以直接判它不合理。`}</div>
         <div class="pend-qs">${qsHtml}</div>
         ${answerHtml}
       </div>
@@ -1815,13 +2592,19 @@ function pendReqCard(it){
       verifyHtml=`<div class="pend-verify"><div class="pend-verify-h">💬 核实记录（${vl.length} 条）· 卡还在待阅队列，问清楚再拍板</div>${rows}</div>`;
     }
   }
+  // 2026-11-10 老黄：一个需求多份产物时，逐份看状态，别整单一个结论
+  const arv=(it.artifact_review||[]).filter(x=>x&&x.name);
+  const nFail=arv.filter(x=>!x.pass).length, nPass=arv.length-nFail;
   const ops=approval
     ?`<button class="btn sm ghost" data-act="verify">💬 核实细节</button>
+      ${nFail?`<button class="btn sm ghost" data-act="redo_failed" title="已通过的 ${nPass} 份原样保留，只重做没通过的 ${nFail} 份">↩ 只重做未通过的 ${nFail} 份</button>`:""}
       <button class="btn sm" data-act="approve">✓ 批阅通过，归档</button>
       <button class="btn sm ghost" data-act="redo">✎ 批阅意见，重做</button>`
     :(ask
-      ?`<button class="btn sm ghost" data-act="answer">🗖 放大到弹窗写长回答</button>
-        <span class="pend-ask-tip" style="align-self:center;">回答框就在左侧问题下面；不在电脑前，也可以在飞书群回「${esc(it.id)} 回答：…」</span>`
+      ?(execAsk
+        ?`<span class="pend-ask-tip" style="align-self:center;">✍️ 回答框就在左侧问题下面；不在电脑前，飞书群回「${esc(it.id)} 执行回答：…」（务必带「执行回答」四个字，否则会被当成需求回答）</span>`
+        :`<button class="btn sm ghost" data-act="answer">🗖 放大到弹窗写长回答</button>
+          <span class="pend-ask-tip" style="align-self:center;">回答框就在左侧问题下面；不在电脑前，也可以在飞书群回「${esc(it.id)} 回答：…」</span>`)
       :`<span class="pend-assign">分工
         <select data-f="assign">
           <option value="ai">让 AI 做（codex）</option>
@@ -1831,6 +2614,13 @@ function pendReqCard(it){
           <option value="colleague">分给同事…</option>
         </select>
         <input data-f="colleague" placeholder="同事名" style="display:none;width:90px;padding:5px 8px;border:1px solid var(--border);border-radius:7px;font-size:12.5px;">
+      </span>
+      <span class="pend-assign">归属项目
+        <select data-f="project_id">
+          <option value="">（未归属）</option>
+          ${(state.projects||[]).map(p=>`<option value="${esc(p.id)}"${p.id===(it.project_id||"")?" selected":""}>${esc(p.name)}</option>`).join("")}
+          <option value="__new__">＋ 新建项目…</option>
+        </select>
       </span>
       <button class="btn sm" data-act="approve">✓ 确认，通过</button>
       <button class="btn sm ghost" data-act="reject">✕ 驳回</button>`);
@@ -1864,6 +2654,42 @@ async function pendSubmit(id,action,payload,btn){
   }catch(e){
     alert("提交失败："+e.message);
     if(btn){ btn.disabled=false; btn.textContent=old; }
+  }
+}
+
+async function pendSubmitIntake(id,decision,btn){
+  const old=btn?btn.textContent:"";
+  if(btn){ btn.disabled=true; btn.textContent="处置中…（出稿可能要几十秒）"; }
+  try{
+    const r=await fetch("/api/intake",{method:"POST",headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({id,decision})});
+    const j=await r.json();
+    if(!j.ok) throw new Error(j.error||("HTTP "+r.status));
+    showPendMsg("已确认「先出纪要」，正在整理；出完立刻给你一张分流卡，逐条定去向。");
+    await loadPending(true);
+  }catch(e){
+    alert("处置失败："+e.message);
+    if(btn){ btn.disabled=false; btn.textContent=old; }
+    await loadPending(true);
+  }
+}
+
+async function pendSubmitDispatch(id,picks,btn){
+  const old=btn?btn.textContent:"";
+  if(btn){ btn.disabled=true; btn.textContent="分配中…（转需求的会立即开始分析）"; }
+  try{
+    const r=await fetch("/api/dispatch",{method:"POST",headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({id,picks})});
+    const j=await r.json();
+    if(!j.ok) throw new Error(j.error||("HTTP "+r.status));
+    const c=j.counts||{};
+    showPendMsg(`已分流：只归档 ${c.archive||0} 条，落事项 ${c.task||0} 条，转需求 ${c.req||0} 条。`
+      +((j.children||[]).length?`转需求的已在【追问队列】独立推进：${j.children.join("、")}`:""));
+    await loadPending(true);
+  }catch(e){
+    alert("分流失败："+e.message);
+    if(btn){ btn.disabled=false; btn.textContent=old; }
+    await loadPending(true);
   }
 }
 
@@ -1932,7 +2758,7 @@ function readFlows(){ try{ const a=JSON.parse(localStorage.getItem(FLOW_KEY)||"[
 function saveFlows(a){ try{ localStorage.setItem(FLOW_KEY,JSON.stringify(a.slice(-8))); }catch(e){} }
 function addFlow(id,route){
   const a=readFlows().filter(f=>f.id!==id);
-  a.push({id,route:route||"extract",label:ROUTE_NAME[route]||"继续提取需求",at:Date.now()});
+  a.push({id,route:route||"",label:"继续分析",at:Date.now()});
   saveFlows(a);
 }
 function showPendMsg(text){
@@ -1949,11 +2775,7 @@ async function pendSubmitAnswer(id,answer,btn,route,atts){
       body:JSON.stringify({id,answer,route:route||"",attachments:atts||[]})});
     const j=await r.json();
     if(!j.ok) throw new Error(j.error||("HTTP "+r.status));
-    const msg = route==="archive"
-      ? "已按你的判定归档，不生成产出；素材仍留档，这张追问卡会消失。"
-      : (route==="minutes"||route==="summary")
-        ? "已收到你选的类型。系统按原文整理出需求确认卡，会放在【待审队列】；页面不跳转，对应页卡角标会出现新增数。你点确认后才开工。"
-        : "回答已提交，AI 正在继续分析。结果会出现在【待审队列】或【追问队列】（下一轮）；页面不跳转，对应页卡角标会出现新增数。飞书群只同步一条状态，不用再回。";
+    const msg="回答已提交，AI 正在继续分析。结果会出现在【待审队列】或【追问队列】（下一轮）；页面不跳转，对应页卡角标会出现新增数。飞书群只同步一条状态，不用再回。";
     const attMsg=(atts&&atts.length)?` 另附 ${atts.length} 个图片/文件：已落盘，图片走本地 OCR、PDF 抽正文，读到的内容并入下一轮分析的原件；读不到会标「未核实」。`:"";
     showPendMsg(msg+attMsg);
     addFlow(id,route);
@@ -2035,17 +2857,10 @@ document.addEventListener("click",e=>{
 });
 
 /* 审核备注弹窗：通过/驳回/回答追问共用，屏幕居中、多行大编辑区。
-   追问卡额外带「这份素材怎么处理」下拉，类型只能由老黄选。 */
+   2026-11-11 17:1x 铁律后追问弹窗不再带「这份素材怎么处理」下拉（处理方式在
+   进门/分流已定），下拉结构保留给未来别的用途（requireRoute 默认关）。 */
 let noteOnOk=null, noteRouteShown=false, noteRequireRoute=false;
 let notePrevRoute="", noteRequireAnswer=false, noteAtts=[];
-const ASK_ROUTES=[
-  {v:"",t:"— 请先选：这份素材要怎么处理 —",sel:true},
-  {v:"extract",t:"提取成待办需求（继续分析，出正式需求稿）"},
-  {v:"minutes",t:"只要一份会议纪要（不再追问，出整理稿等你确认）"},
-  {v:"summary",t:"只要一份内容总结 / 要点摘要"},
-  {v:"archive",t:"直接归档，不用做（从待办移除，不生成产出）"},
-  {v:"other",t:"其它（我在下面写明）"}
-];
 const ATT_EXTS=["png","jpg","jpeg","gif","bmp","webp","pdf","txt","md","csv","json","docx","doc","xlsx","xls"];
 /* 17:37 老黄第 5 条：第 2/3 轮要能翻上一轮问了什么、自己怎么答的、上次选了什么 */
 function noteHistoryHtml(hist){
@@ -2206,18 +3021,15 @@ document.addEventListener("click",e=>{
     const box=sub.closest(".pend-answer"), card=sub.closest(".pend-card");
     if(!box||!card) return;
     const dr=askDraft(box.dataset.dk);
-    const sel=box.querySelector(".pend-answer-route-sel");
-    const route=sel?sel.value:"";
-    if(!route){ alert("请先选这份素材怎么处理（带红色星标，必填）"); if(sel) sel.focus(); return; }
     const ta=box.querySelector(".pend-answer-ta");
     const val=(ta?ta.value:"").trim();
     const blank=!val||val.replace(/\s/g,"")===(dr.tpl||"").replace(/\s/g,"");
-    if(blank&&!(dr.atts&&dr.atts.length)&&["archive","minutes","summary"].indexOf(route)<0){
+    if(blank&&!(dr.atts&&dr.atts.length)){
       showPendMsg("看起来还没写回答，已取消提交，卡片还在。");
       return;
     }
     const dk=box.dataset.dk;
-    pendSubmitAnswer(card.dataset.id,blank?"":val,sub,route,(dr.atts||[]).slice())
+    pendSubmitAnswer(card.dataset.id,blank?"":val,sub,"",(dr.atts||[]).slice())
       .then(okf=>{ if(okf) delete askDrafts[dk]; });
     return;
   }
@@ -2230,21 +3042,13 @@ document.addEventListener("input",e=>{
   }
 });
 document.addEventListener("change",e=>{
-  const sel=e.target.closest?e.target.closest("#pendList .pend-answer-route-sel"):null;
-  if(sel){
-    const box=sel.closest(".pend-answer"), card=sel.closest(".pend-card");
-    if(box){
-      const dr=askDraft(box.dataset.dk); dr.route=sel.value;
-      const ch=box.querySelector(".pend-answer-change");
-      const it=card?pendingItems.find(x=>x.id===card.dataset.id)||{}:{};
-      const prev=it.prev_route||"";
-      if(ch){
-        if(prev&&sel.value&&sel.value!==prev){
-          ch.textContent=`⚠️ 本轮由「${ROUTE_NAME[prev]||prev}」变更为「${ROUTE_NAME[sel.value]||sel.value}」，提交后按新类型执行（最终处理方式以最后一轮的提交为准），并记录这次变更。`;
-          ch.classList.remove("hide");
-        }else ch.classList.add("hide");
-      }
-    }
+  // 2026-11-11 纪要分流卡：选「只归档」时分工人选自动禁用，避免填了没用
+  const dw=e.target.closest?e.target.closest("#pendList .disp-item"):null;
+  if(dw&&e.target.matches('input[type="radio"]')){
+    const r=e.target.value, sel=dw.querySelector(".disp-who");
+    dw.classList.toggle("on-task",r==="task");
+    dw.classList.toggle("on-req",r==="req");
+    if(sel) sel.disabled=(r==="archive");
     return;
   }
   const fi=e.target.closest?e.target.closest("#pendList .pend-answer-file"):null;
@@ -2308,6 +3112,24 @@ document.addEventListener("click",e=>{
   }
   const tabBtn=e.target.closest("#wbTabs .wb-tab");
   if(tabBtn){ setTab(tabBtn.dataset.tab); return; }
+  const doneFilterBtn=e.target.closest("[data-done-filter]");
+  if(doneFilterBtn){ doneFilter=doneFilterBtn.dataset.doneFilter||"all"; renderDone(); return; }
+  const doneActBtn=e.target.closest("#doneList [data-done-act]");
+  if(doneActBtn){
+    if(doneActBtn.dataset.doneAct==="title"){ editDoneTitle(doneActBtn.dataset.id||""); return; }
+    if(doneActBtn.dataset.doneAct==="out"){ loadDoneOutputs(doneActBtn.dataset.id||""); return; }
+    if(doneActBtn.dataset.doneAct==="copy"){
+      const p=doneActBtn.dataset.path||"";
+      if(navigator.clipboard&&navigator.clipboard.writeText){
+        navigator.clipboard.writeText(p).then(()=>{
+          const t=doneActBtn.textContent; doneActBtn.textContent="✅ 已复制";
+          setTimeout(()=>{ doneActBtn.textContent=t; },1500);
+        }).catch(()=>alert("复制失败，请手动选中路径：\n"+p));
+      }else alert("浏览器不支持一键复制，请手动选中路径：\n"+p);
+      return;
+    }
+  }
+  if(e.target.closest("#doneRefresh")){ loadPending(true); return; }
   const chipBtn=e.target.closest("#askRounds .wb-round-chip");
   if(chipBtn){ askRoundFilter=chipBtn.dataset.round||""; renderPending(); return; }
   if(e.target.closest("#pendRefresh")){ loadPending(true); return; }
@@ -2346,13 +3168,95 @@ document.addEventListener("click",e=>{
     }
     return;
   }
+  // ---- 纪要分流卡 ----
+  if(kind==="req_dispatch"){
+    const act=btn.dataset.act;
+    if(act==="disp_all"){
+      const r=btn.dataset.route||"archive";
+      card.querySelectorAll(".disp-item").forEach(el=>{
+        const rd=el.querySelector(`input[type="radio"][value="${r}"]`);
+        if(rd){ rd.checked=true; rd.dispatchEvent(new Event("change",{bubbles:true})); }
+      });
+      return;
+    }
+    if(act==="disp_view"){
+      const box=card.querySelector(".disp-out");
+      if(!box) return;
+      if(!box.classList.contains("hide")){ box.classList.add("hide"); return; }
+      box.classList.remove("hide");
+      if(box.dataset.loaded) return;
+      box.dataset.loaded="1";
+      box.innerHTML="<p>正在读纪要…</p>";
+      fetch("/api/req_output?id="+encodeURIComponent(id),{cache:"no-store"})
+        .then(r=>r.json()).then(j=>{
+          const f=(j.files||[])[0];
+          if(!j.ok||!f){ box.innerHTML='<p style="color:#a32d2d;">读不到纪要文件，请到产出目录查看。</p>'; return; }
+          box.innerHTML=mdRender(f.content||"（文件为空）");
+        }).catch(e=>{ box.innerHTML='<p style="color:#a32d2d;">读取失败：'+esc(e.message)+'</p>'; });
+      return;
+    }
+    if(act==="dispatch_submit"){
+      const items=[...card.querySelectorAll(".disp-item")].map(el=>{
+        const ck=el.querySelector("input[type=radio]:checked"),
+              wsel=el.querySelector(".disp-who");
+        return {no:el.dataset.no, route:ck?ck.value:"archive",
+                who:(ck&&ck.value!=="archive"&&wsel)?wsel.value:"",
+                title:el.dataset.title||"", quote:el.dataset.quote||""};
+      });
+      if(!items.length){
+        openNote({title:"没有可分流条目",hint:"模型没拆出条目，可以整份归档，纪要照样进【已完成】。",
+          placeholder:"补充说明（选填）…",okText:"整份归档"},()=>{
+          pendSubmitDispatch(id,[{no:"Q1",route:"archive",title:"整份归档"}],btn);
+        });
+        return;
+      }
+      const c={archive:0,task:0,req:0}; items.forEach(x=>c[x.route]++);
+      openNote({title:"确认分流",
+        hint:`只归档 ${c.archive} 条 · 落事项 ${c.task} 条 · 转需求 ${c.req} 条。\n`
+          +(c.req?`转需求的 ${c.req} 条会立刻生成子需求，各自开始分析/追问。\n`:"")
+          +`纪要末尾会自动追加「分流结果」，文件本身就是最终档案。`,
+        placeholder:"这次分流的备注（选填）…",okText:"确认分流"},()=>{
+        pendSubmitDispatch(id,items,btn);
+      });
+      return;
+    }
+    return;
+  }
   // ---- REQ 流水线卡片 ----
+  if(kind==="req_intake"){
+    if(btn.dataset.act==="intake_submit"){
+      const dk=card.querySelector('[data-f="intake_doc"]');
+      const decision={route:"digest",doc_kind:dk?dk.value:"summary",segments:[]};
+      const hint="先把素材整理成一份纪要（几十秒到两分钟），出完给你一张分流卡，"
+        +"逐条选「只归档 / 落事项 / 转需求」。这一步不追问。";
+      openNote({title:"确认先出纪要",hint,
+        placeholder:"可补充要求（选填）…",okText:"确认，出纪要"},note=>{
+        decision.note=note||"";
+        pendSubmitIntake(id,decision,btn);
+      });
+    }
+    return;
+  }
   if(kind==="approval"){
     if(btn.dataset.act==="verify"){
       openNote({title:"核实一个细节（不归档、不重做）",
         hint:"比如「第 3 段那个数字是哪来的」「这句话有没有出处」。回答你的是系统自带的「内置核实助手」，不是写这份产出的 Codex / DSH；它只照文档原文说，文档没写会直说，也不会替作者解释当时怎么想的。答复记在卡上，卡仍留在待阅队列，核实清楚再决定通过还是重做。",
         placeholder:"例如：文中「效率提升 30%」这个数字，出处在哪？",
         okText:"问 AI（约几十秒）"},q=>{ pendVerify(id,q,btn); });
+      return;
+    }
+    if(btn.dataset.act==="redo_failed"){
+      const item=pendingItems.find(x=>x.id===id)||{};
+      const ar=(item.artifact_review||[]).filter(x=>x&&x.name);
+      const bad=ar.filter(x=>!x.pass).map(x=>x.name);
+      const good=ar.filter(x=>x.pass).map(x=>x.name);
+      openNote({title:"只重做没通过的那几份",
+        hint:`会重做：${bad.join("、")||"（无）"}\n${good.length?"原样保留（已通过，重做后按快照校验，改坏了会自动还原）："+good.join("、"):""}\n\n有补充要求就写在这里，没有直接点「开始重做」。`,
+        placeholder:"例如：第二份把成本数据补上，口径按 2026 年……",
+        okText:"开始重做"},reason=>{
+        pendSubmit(id,"reject",{kind,scope:"failed",
+          reason:(reason||"").trim()||"只重做未通过项"},btn);
+      });
       return;
     }
     if(btn.dataset.act==="approve"){
@@ -2375,22 +3279,21 @@ document.addEventListener("click",e=>{
       const qtext=qlist.length?qlist.map((q,i)=>`${i+1}. ${q}`).join("\n"):"（这轮没列出具体问题，直接写补充即可）";
       const tpl=qlist.length?qlist.map((_,i)=>`${i+1}. `).join("\n"):"1. ";
       const srcLine=`这份素材：${b.kind||"素材"}｜${b.source_file||""}｜${b.material_len||0} 字${b.span?"｜"+b.span:""}`;
-      openNote({title:"回答追问（先选处理类型，再一次答完）",
+      openNote({title:"回答追问",
         hint:srcLine+"\n\n本轮要回答的问题：\n"+qtext+"\n\n"
-          +"① 上面带红色星标的「这份素材怎么处理」必选；前几轮各自怎么定的写在下拉上面，本轮默认沿用上一轮，改了会提示变更。最终处理方式以最后一轮的提交为准。\n"
-          +"② 弹窗顶部列出前几轮我问了什么、你怎么答的，省得需求一多忘了上下文。\n"
-          +"③ 下面按序号补内容，可以换行慢慢写；要贴截图/补文件，直接 Ctrl+V 或点「选择文件」。\n"
-          +"④ 只有点「提交回答」才会发出去，敲回车不会误发，Ctrl+Enter 也可提交。选了归档或纪要时，下面不写也行。",
-        routes:ASK_ROUTES,requireRoute:true,requireAnswer:true,
-        history:item.ask_history||[],prevRoute:item.prev_route||"",
+          +"① 弹窗顶部列出前几轮我问了什么、你怎么答的，省得需求一多忘了上下文。\n"
+          +"② 下面按序号补内容，可以换行慢慢写；要贴截图/补文件，直接 Ctrl+V 或点「选择文件」。\n"
+          +"③ 只有点「提交回答」才会发出去，敲回车不会误发，Ctrl+Enter 也可提交。",
+        requireAnswer:true,
+        history:item.ask_history||[],
         attachments:true,
-        value:tpl,placeholder:"按序号写你的回答…",okText:"提交回答"},(ans,route,atts)=>{
+        value:tpl,placeholder:"按序号写你的回答…",okText:"提交回答"},(ans,_route,atts)=>{
         const val=ans.trim();
         const blank=!val||val.replace(/\s/g,"")===tpl.replace(/\s/g,"");
-        if(blank&&!(atts&&atts.length)&&["archive","minutes","summary"].indexOf(route)<0){
+        if(blank&&!(atts&&atts.length)){
           showPendMsg("看起来还没写回答，已取消提交，卡片还在。"); return;
         }
-        pendSubmitAnswer(id,blank?"":val,btn,route,atts);
+        pendSubmitAnswer(id,blank?"":val,btn,"",atts);
       });
     }
     return;
@@ -2398,14 +3301,33 @@ document.addEventListener("click",e=>{
   if(btn.dataset.act==="approve"){
     const sel=card.querySelector('select[data-f="assign"]');
     const col=card.querySelector('input[data-f="colleague"]');
+    const psel=card.querySelector('select[data-f="project_id"]');
     let assign=sel?sel.value:"ai";
     if(assign==="colleague") assign=(col&&col.value.trim())||"同事";
-    openNote({title:"确认需求（可补充信息）",
-      hint:"有补充就写：口径、范围、特别要求等，会随需求一起交给执行方；没有就直接确认。",
-      placeholder:"例如：只要一页会议纪要，不用做分析；数据以 10 月版为准…",
-      okText:"确认，通过"},note=>{
-      pendSubmit(id,"approve",{kind,assign,note},btn);
-    });
+    const askNote=(projectId)=>{
+      openNote({title:"确认需求（可补充信息）",
+        hint:"有补充就写：口径、范围、特别要求等，会随需求一起交给执行方；没有就直接确认。"
+             +"\n\n归属项目已选，会同步写进需求档案、卡片和批阅通过后自动登记的事项。",
+        placeholder:"例如：只要一页会议纪要，不用做分析；数据以 10 月版为准…",
+        okText:"确认，通过"},note=>{
+        pendSubmit(id,"approve",{kind,assign,note,project_id:projectId},btn);
+      });
+    };
+    // 下拉末项「＋ 新建项目…」：先建项目主数据，再回填 id，同名直接选中不重复建
+    if(psel && psel.value==="__new__"){
+      openNote({title:"新建项目",hint:"项目名称必填；已存在同名项目会直接选中，不会重复建。",
+        placeholder:"例如：尔康资金申报",okText:"创建并选中"},name=>{
+        const nm=(name||"").trim();
+        if(!nm){ showPendMsg("没填项目名，本次按「未归属」继续。"); askNote(""); return; }
+        fetch("/api/project_new",{method:"POST",headers:{"Content-Type":"application/json"},
+          body:JSON.stringify({name:nm})})
+          .then(r=>r.json()).then(j=>{
+            if(!j.ok) throw new Error(j.error||"创建失败");
+            showPendMsg(j.created?`已新建项目「${j.name}」`:`项目「${j.name}」已存在，直接选中`);
+            askNote(j.id);
+          }).catch(e=>alert("新建项目失败："+e.message));
+      });
+    }else askNote(psel?psel.value:"");
   }else{
     openNote({title:"驳回原因",hint:"需求稿会退回重写，写清楚哪里不对，可写多行。",
       placeholder:"例如：这不是要我做方案，只是要一份对话纪要…",okText:"确认驳回"},reason=>{
@@ -2498,10 +3420,33 @@ function loadReqOutputs(){
         const g=j.guide||{};
         const all=j.files||[];
         const rd=all.filter(f=>f.bucket==="read"), rf=all.filter(f=>f.bucket==="ref"), tc=all.filter(f=>f.bucket==="tech");
-        const link=(f,label)=>`<a class="out-prev" href="/preview.html?id=${encodeURIComponent(card.dataset.id)}&file=${encodeURIComponent(f.name)}" target="_blank" rel="noopener">${label||"📖 打开 HTML 审阅版"}</a>`;
-        const row=(f,star)=>f.preview
-          ? `<div class="out-file${star?" is-star":""}"><span class="out-icon">📄</span>${star?'<span class="out-star">⭐ 先看这份</span>':""}${esc(f.name)}${link(f)}</div>`
-          : `<details><summary>${esc(f.name)}</summary><pre>${esc(f.content===null?("文件路径："+f.path):f.content)}</pre></details>`;
+        // 2026-11-10 老黄：逐份状态（哪几份过了、哪几份没过），来自自检的产物级判定
+        const it0=pendingItems.find(x=>x.id===card.dataset.id)||{};
+        const revMap={};
+        (it0.artifact_review||[]).forEach(x=>{if(x&&x.name) revMap[x.name]=x;});
+        const arAll=(it0.artifact_review||[]).filter(x=>x&&x.name);
+        const nF=arAll.filter(x=>!x.pass).length, nP=arAll.length-nF;
+        const vBadge=rv=>{
+          if(!rv) return "";
+          const ok=!!rv.pass;
+          return `<span style="flex:0 0 auto;padding:1px 7px;border-radius:6px;font-size:11.5px;`
+            +`background:${ok?"#e7f5ea":"#fdecec"};color:${ok?"#1a7f37":"#a32d2d"};`
+            +`border:1px solid ${ok?"#bfe3c8":"#f2c4c4"}">${ok?"✅ 已通过":"❌ 待修正"}</span>`;
+        };
+        const link=(f,label)=>{
+          // 2026-11-10 老黄：Excel 交付物也走网页版预览（不开 Excel 直接看表）
+          const href=f.sheet
+            ? `/api/req_sheet?id=${encodeURIComponent(card.dataset.id)}&file=${encodeURIComponent(f.name)}`
+            : `/preview.html?id=${encodeURIComponent(card.dataset.id)}&file=${encodeURIComponent(f.name)}`;
+          return `<a class="out-prev" href="${href}" target="_blank" rel="noopener">${label||(f.sheet?"📊 打开表格网页版":"📖 打开 HTML 审阅版")}</a>`;
+        };
+        const row=(f,star)=>{
+          const rv=revMap[f.name], why=(rv&&!rv.pass&&(rv.issues||[]).length)
+            ? `<div style="flex-basis:100%;min-width:0;color:#a32d2d;font-size:12px;line-height:1.55;word-break:break-word;overflow-wrap:anywhere">↳ ${esc((rv.issues||[]).join("；"))}</div>`:"";
+          return f.preview
+            ? `<div class="out-file${star?" is-star":""}"><span class="out-icon">${f.sheet?"📊":"📄"}</span>${star?'<span class="out-star">⭐ 先看这份</span>':""}${esc(f.name)}${vBadge(rv)}${link(f)}${f.sheet&&f.content?`<div style="flex-basis:100%;min-width:0;color:#5b6470;font-size:12px;word-break:break-word;overflow-wrap:anywhere">${esc(f.content)}</div>`:""}${why}</div>`
+            : `<details><summary>${esc(f.name)} ${vBadge(rv)}</summary><pre>${esc(f.content===null?("文件路径："+f.path):f.content)}</pre>${why}</details>`;
+        };
         const techRow=f=>`<div class="out-file"><span class="out-icon">🔧</span>${esc(f.name)}${f.preview?link(f,"打开"):""}</div>`;
         const must=g.must_read?rd.find(f=>f.name===g.must_read):null;
         let html="";
@@ -2509,7 +3454,7 @@ function loadReqOutputs(){
           const rest=Math.max(0,(g.total||all.length)-1);
           html+='<div class="out-guide">'
             +`<div class="out-guide-h">✅ 这批一共 ${g.total||all.length} 个文件，你只要读 1 份</div>`
-            +`<div class="out-guide-one">📄 ${esc(must.name)} ${link(must,"📖 打开这一份")}</div>`
+            +`<div class="out-guide-one">${must.sheet?"📊":"📄"} ${esc(must.name)} ${link(must,must.sheet?"📊 打开表格网页版":"📖 打开这一份")}</div>`
             +`<div class="out-guide-tip">${rest?`其余 ${rest} 个是代码、测试记录和查证材料，给工程同事交接备查，产品验收不用看。`:"这批产出就这一份文档，看完就能拍板。"}</div>`
             +'</div>';
         }
@@ -2521,7 +3466,14 @@ function loadReqOutputs(){
           html+=`<details class="out-tech"><summary>🔧 技术附件 ${tc.length} 个 · 不用看（点开才展开）</summary>`+tc.map(techRow).join("")+'</details>';
         }
         if(!must) html=all.map(f=>row(f,false)).join("")+html;  // 没挑出必读就退回原清单，不丢文件
-        box.innerHTML=html+(j.truncated?'<div class="pend-ask-tip">文件太多，清单只列前 50 个；其余都在产出目录里，产品验收不用管。</div>':"");
+        const verdictBar=arAll.length
+          ?'<div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;min-width:0;padding:8px 11px;margin:0 0 9px;background:#fff;border:1px solid var(--border);border-radius:8px;font-size:12.5px">'
+            +'<span>逐份验收：</span>'
+            +`<b style="color:#1a7f37">✅ ${nP} 份通过</b>`
+            +(nF?`<b style="color:#a32d2d">❌ ${nF} 份待修正</b><span style="color:#5b6470">（重做只动这 ${nF} 份，已通过的不返工）</span>`:'<span style="color:#5b6470">全部通过</span>')
+            +'</div>'
+          :"";
+        box.innerHTML=verdictBar+html+(j.truncated?'<div class="pend-ask-tip">文件太多，清单只列前 50 个；其余都在产出目录里，产品验收不用管。</div>':"");
       }).catch(err=>{ box.textContent="产出加载失败："+err.message; });
   });
 }

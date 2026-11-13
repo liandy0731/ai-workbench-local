@@ -596,6 +596,10 @@ def _output_bucket(rel, ext):
         return "ref"
     if ext in (".md", ".txt", ".csv", ".docx", ".pdf"):
         return "read"
+    # 2026-11-10 老黄：交付物可能就是一份 Excel，它属于「给人看的正文」，
+    # 不能塞进技术附件里（否则「唯一必读」永远挑不到它）。
+    if ext in (".xlsx", ".xlsm", ".xls"):
+        return "read"
     return "tech"
 
 
@@ -613,6 +617,11 @@ def _pick_must_read(names):
         c = [n for n in names if n.startswith(pre)]
         if c:
             return c[0]
+    # 2026-11-10：交付物只有一份 Excel 时，它就是必读，别因为扩展名挑不中而落到兜底
+    sheets = [n for n in names if n.lower().endswith((".xlsx", ".xlsm", ".xls"))]
+    docs = [n for n in names if n.lower().endswith((".md", ".txt", ".docx", ".pdf"))]
+    if sheets and not docs:
+        return sheets[0]
     return names[0] if names else ""
 
 
@@ -645,8 +654,22 @@ def read_req_output(rid):
                 ext = os.path.splitext(f)[1].lower()
                 item = {"name": rel, "path": p,
                         "bucket": _output_bucket(rel, ext),
-                        "preview": ext in (".md", ".txt", ".csv", ".json", ".html", ".htm")}
-                if ext in (".md", ".txt", ".csv", ".json"):
+                        "preview": ext in (".md", ".txt", ".csv", ".json", ".html", ".htm",
+                                           ".xlsx", ".xlsm", ".xls")}
+                if ext in (".xlsx", ".xlsm", ".xls"):
+                    # 2026-11-10 老黄：「Excel 也可以用 HTML 展示出来吧」。
+                    # 二进制不往卡片里塞，只给规模摘要；正文由 /api/req_sheet 渲染成网页版。
+                    item["sheet"] = True
+                    try:
+                        if os.path.getsize(p) > 8 * 1024 * 1024:
+                            item["content"] = "表格较大（>8MB），点「📊 网页版」查看。"
+                        else:
+                            ns, rows, cols = da.xlsx_summary(p)
+                            item["content"] = (f"表格已转成网页版，点「📊 网页版」直接看："
+                                               f"{ns} 个 sheet，约 {rows} 行 × {cols} 列。")
+                    except Exception as e:
+                        item["content"] = f"（表格解析失败：{e}）"
+                elif ext in (".md", ".txt", ".csv", ".json"):
                     try:
                         item["content"] = open(p, encoding="utf-8", errors="replace").read()[:20000]
                     except Exception as e:
@@ -715,6 +738,40 @@ def read_req_file(rid, fname):
     return {"ok": True, "id": rid, "name": str(fname), "ext": ext, "content": content}
 
 
+def read_req_sheet(rid, fname):
+    """把产出里的 Excel 现渲染成网页版 HTML（老黄 2026-11-10 要求）。
+
+    不用装 Excel、也不用提前导出：任何旧单子的 xlsx 点开就能看表。
+    路径校验与 read_req_file 同一套，防穿越。
+    """
+    da = _pipeline()
+    s = da._load(rid)
+    out_dir = s.get("output_dir") or ""
+    if not out_dir or not os.path.isdir(out_dir):
+        raise ValueError("这条需求没有产出目录")
+    base = os.path.normpath(out_dir)
+    p = os.path.normpath(os.path.join(out_dir, str(fname).replace("/", os.sep)))
+    if not p.lower().startswith(base.lower() + os.sep):
+        raise ValueError("文件路径不合法")
+    if not os.path.isfile(p):
+        raise ValueError("文件不存在：" + str(fname))
+    if os.path.splitext(p)[1].lower() not in (".xlsx", ".xlsm", ".xls"):
+        raise ValueError("这不是表格文件")
+    # 磁盘上已有导出过的网页版就直接用（快），没有就现算
+    cached = os.path.join(out_dir, "_审阅版",
+                          os.path.splitext(os.path.basename(fname))[0] + ".html")
+    if os.path.isfile(cached):
+        try:
+            return open(cached, encoding="utf-8", errors="replace").read()
+        except Exception:
+            pass
+    html = da.xlsx_to_html(p, title=os.path.splitext(os.path.basename(fname))[0],
+                           subtitle=f"{rid} · {s.get('title', '')} · 网页版预览")
+    if not html:
+        raise ValueError("表格解析为空，无法预览")
+    return html
+
+
 def read_req_material(rid):
     """读需求的逐条原文全文 + 素材速览（追问卡上「展开原文」用）。
 
@@ -781,13 +838,11 @@ def handle_answer(req):
     """工作台回答追问（2026-11-07 老黄：追问也上工作台，别在群里断句误发）。
 
     只负责校验 + 落答案，然后拉独立分析进程，页面立即拿回响应不等模型。
-    2026-11-07 老黄纠正：追问卡上要选「这份素材怎么处理」，类型由他判定，
-    AI 不替他猜；extract=继续分析，minutes/summary=直接出整理稿，
-    archive=归档不做，other=按自由文本继续分析。
+    2026-11-11 17:1x 铁律后追问只收答案，不再选「这份素材怎么处理」——
+    处理方式在进门（先出纪要）和分流卡（归档/事项/转需求）已经定过。
     """
     rid = (req.get("id") or "").strip()
     text = (req.get("answer") or "").strip()
-    route = (req.get("route") or "").strip()
     # 17:37 老黄第 7 条：回答里可以直接贴图片 / 上传文件，随回答一起入库
     attachments = req.get("attachments") or []
     if not isinstance(attachments, list):
@@ -797,20 +852,109 @@ def handle_answer(req):
     if not rid.startswith("REQ-"):
         raise ValueError("需求编号不对")
     da = _pipeline()
-    if route and route not in da.material_brief.ROUTE_LABELS:
-        raise ValueError("处理类型不对，请刷新工作台重试")
-    if not text and not route and not attachments:
+    if not text and not attachments:
         raise ValueError("回答内容不能为空，或点「取消」返回")
-    if not text:
-        text = f"判定：{da.material_brief.ROUTE_LABELS.get(route, '继续分析')}"
     s = da._load(rid)
+    # 2026-11-11 两类追问：执行追问发生在「执行中」，状态不是 asking/analyzing，
+    # 回答后从中断处继续出稿，绝不回到需求分析。
+    if str(s.get("ask_source") or "") == "exec" and s.get("exec_ask_at"):
+        out = da.apply_exec_answer(rid, text, source="workbench")
+        return {"ok": True, "id": rid, "status": out.get("status"),
+                "ask_source": "exec", "route": ""}
     st = s.get("status")
     if st not in ("asking", "analyzing"):
         raise ValueError(f"该需求当前是「{st}」，已不在追问环节，请刷新工作台")
     out = da.apply_answer(rid, text, source="workbench", background=True,
-                          route=route, attachments=attachments)
-    return {"ok": True, "id": rid, "status": out.get("status"), "route": route,
+                          route="", attachments=attachments)
+    return {"ok": True, "id": rid, "status": out.get("status"), "route": "",
             "attachments": len(attachments)}
+
+
+def handle_intake(req):
+    """确认/重试出纪要（2026-11-12 起进门免判定，本接口只剩失败重试用途）。
+
+    素材进门默认自动出纪要；出稿失败后工作台兜底卡点「重试出纪要」走这里。
+    老口径的「归档留存 / 转为需求 / 混合处置」会被 apply_intake 并回「先出纪要」。
+    """
+    rid = (req.get("id") or "").strip()
+    decision = req.get("decision") or {}
+    if not rid.startswith("REQ-") or not isinstance(decision, dict):
+        raise ValueError("需求编号或处置选择不对")
+    da = _pipeline()
+    out = da.apply_intake(rid, decision, source="workbench")
+    return {"ok": True, "id": rid, "status": out.get("status"),
+            "route": out.get("route"), "doc_kind": out.get("doc_kind")}
+
+
+def handle_dispatch(req):
+    """纪要分流：老黄在纪要上逐条拍板「只归档 / 落事项 / 转需求」。
+
+    2026-11-11 改成「先出纪要再分流」：归档不派活、落事项进事项管理、
+    转需求才进追问评审流水线，同一份素材可以三种都有。
+    """
+    rid = (req.get("id") or "").strip()
+    picks = req.get("picks") or []
+    if not rid.startswith("REQ-") or not isinstance(picks, list):
+        raise ValueError("需求编号或分流选择不对")
+    da = _pipeline()
+    out = da.apply_dispatch(rid, picks, source="workbench")
+    rows = out.get("dispatch_result") or []
+    return {"ok": True, "id": rid, "status": out.get("status"),
+            "counts": {"archive": sum(1 for x in rows if x.get("route") == "archive"),
+                       "task": sum(1 for x in rows if x.get("route") == "task"),
+                       "req": sum(1 for x in rows if x.get("route") == "req")},
+            "tasks": [x.get("ref") for x in rows if x.get("route") == "task"],
+            "children": [x.get("ref") for x in rows if x.get("route") == "req"]}
+
+
+def handle_project_new(req):
+    """评审页「＋ 新建项目…」：项目主数据唯一写入口，同名直接选中不重复建。"""
+    name = (req.get("name") or "").strip()
+    due = (req.get("due") or "").strip()
+    if not name:
+        raise ValueError("项目名不能为空")
+    da = _pipeline()
+    pid, pname, created = da.project_bridge.create(name, due)
+    return {"ok": True, "id": pid, "name": pname, "created": created}
+
+
+def handle_task_undo(req):
+    """撤销批阅通过时自动登记的那条事项（只撤自动建的）。"""
+    rid = (req.get("source_req") or "").strip()
+    if not rid.startswith("REQ-"):
+        raise ValueError("需求编号不对")
+    da = _pipeline()
+    ok, msg = da.task_bridge.undo(rid)
+    return {"ok": ok, "message": msg}
+
+
+def handle_task_to_req(req):
+    """事项「升级为需求」：带项目、分工、进度日志生成一条正式需求，走完整流水线。
+
+    这里直接建会话（skip_intake），不再问一次「这份素材怎么处理」——
+    升级动作本身就说明要干活。
+    """
+    tid = (req.get("task_id") or "").strip()
+    if not tid:
+        raise ValueError("事项编号不对")
+    da = _pipeline()
+    t = da.task_bridge.find_task(tid)
+    if not t:
+        raise ValueError("找不到这条事项")
+    material = da.task_bridge.to_req_material(t)
+    s = da.new_session(f"事项升级_{t.get('title', '')[:24]}.md", material,
+                       async_round=True, skip_intake=True,
+                       project_id=t.get("project") or "")
+    # 回写关联，事项卡上能看到升级出来的需求编号
+    d = load_data()
+    for x in d.get("tasks", []):
+        if x.get("id") == tid:
+            x["upgraded_req"] = s["id"]
+            x.setdefault("progress_log", []).append({
+                "at": now_str(), "text": f"已升级为需求 {s['id']}，进入完整流水线"})
+            break
+    save_data(d)
+    return {"ok": True, "id": s["id"], "task_id": tid}
 
 
 def handle_req_title(req):
@@ -820,21 +964,30 @@ def handle_req_title(req):
     """
     rid = (req.get("id") or "").strip()
     title = (req.get("title") or "").strip()[:60]
-    if not rid.startswith("REQ-") or not title:
+    if not rid or not title:
         raise ValueError("编号或标题不对")
-    da = _pipeline()
-    s = da._load(rid)
-    s["title"] = title
-    s["title_edited_by"] = "老黄"
-    s["title_edited_at"] = now_str()
-    da._save(s)
     data = load_pending()
-    for x in data["items"]:
-        if x.get("id") == rid:
-            x["title"] = title
-            if isinstance(x.get("draft"), dict):
-                x["draft"]["title"] = title
-    save_pending(data)
+    hit = next((x for x in data["items"] if x.get("id") == rid), None)
+    # 2026-11-11 老黄：已完成的卡也要能改标题。历史卡（pr 开头）没有会话文件，
+    # 只有台账里的一条展示记录，所以「找得到台账」就算合法，不再强制 REQ- 前缀。
+    if hit is None and not rid.startswith("REQ-"):
+        raise ValueError("没找到这条记录")
+    if rid.startswith("REQ-"):
+        da = _pipeline()
+        try:
+            s = da._load(rid)
+        except Exception:
+            s = None
+        if s is not None:
+            s["title"] = title
+            s["title_edited_by"] = "老黄"
+            s["title_edited_at"] = now_str()
+            da._save(s)
+    if hit is not None:
+        hit["title"] = title
+        if isinstance(hit.get("draft"), dict):
+            hit["draft"]["title"] = title
+        save_pending(data)
     return {"ok": True, "id": rid, "title": title}
 
 
@@ -888,18 +1041,25 @@ def handle_review(req):
                 result = "approved"
                 note = "批阅通过"
             else:
-                da.apply_feedback(rid, (payload.get("reason") or "").strip() or "工作台批阅：需重做")
+                # 2026-11-10 老黄：产物多的时候可以「只重做没通过的那几份」，
+                # 已经通过的不跟着返工。scope=failed 由前端按钮传进来。
+                scope_failed = (payload.get("scope") or "").strip() == "failed"
+                da.apply_feedback(rid,
+                                  (payload.get("reason") or "").strip() or "工作台批阅：需重做",
+                                  only_failed=scope_failed)
                 # 2026-11-09 老黄：点「重做」后这条记录应从待阅队列消失。
                 # 旧代码特意把 status 留在 pending，卡就一直挂在第④页；
                 # 重做完成后 self_review 会重新推一张「新产出」卡，不会丢结果。
                 result = "redoing"
-                note = "批阅意见已转 agent 重做"
+                note = ("只重做未通过的产物，已通过的原样保留"
+                        if scope_failed else "批阅意见已转 agent 重做")
         else:
             # 需求稿评审：approve 带分工 + 老黄补充信息；reject=驳回
             if action == "approve":
                 assign = (payload.get("assign") or "").strip()
                 extra = (payload.get("note") or "").strip()
-                da.apply_review(rid, "通过", assignment=assign or None, note=extra)
+                da.apply_review(rid, "通过", assignment=assign or None, note=extra,
+                                project_id=(payload.get("project_id") or "").strip())
             else:
                 assign, extra = "", ""
                 da.apply_review(rid, "驳回", note=(payload.get("reason") or "").strip())
@@ -1021,6 +1181,29 @@ class Handler(SimpleHTTPRequestHandler):
             except Exception as e:
                 self._send_json({"ok": False, "error": str(e)}, 400)
             return
+        if p == "/api/req_sheet":
+            # 2026-11-10 老黄：Excel 交付物也要能直接在网页里看（不用开 Excel）
+            try:
+                q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+                rid = (q.get("id") or [""])[0]
+                fname = (q.get("file") or [""])[0]
+                html = read_req_sheet(rid, fname)
+                data = html.encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+            except Exception as e:
+                msg = ("<meta charset='utf-8'><body style='font-family:sans-serif;"
+                       f"padding:24px'>表格预览失败：{e}</body>")
+                data = msg.encode("utf-8")
+                self.send_response(400)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+            return
         if p == "/api/req_regen":
             # 2026-11-08 老黄：待阅卡没产出文件时，一键用 workbuddy 内置模型补出稿。
             # 模型出稿要几十秒，丢后台线程跑，前端靠轮询看到新产出。
@@ -1089,6 +1272,22 @@ class Handler(SimpleHTTPRequestHandler):
                 n = int(self.headers.get("Content-Length", 0))
                 req = json.loads(self.rfile.read(n).decode("utf-8"))
                 self._send_json(handle_review(req))
+            except Exception as e:
+                self._send_json({"ok": False, "error": str(e)}, 400)
+            return
+        if p in ("/api/intake", "/api/dispatch", "/api/project_new", "/api/task_undo",
+                 "/api/task_to_req"):
+            try:
+                n = int(self.headers.get("Content-Length", 0))
+                if n <= 0 or n > 256 * 1024:
+                    raise ValueError("请求不合法")
+                req = json.loads(self.rfile.read(n).decode("utf-8"))
+                fn = {"/api/intake": handle_intake,
+                      "/api/dispatch": handle_dispatch,
+                      "/api/project_new": handle_project_new,
+                      "/api/task_undo": handle_task_undo,
+                      "/api/task_to_req": handle_task_to_req}[p]
+                self._send_json(fn(req))
             except Exception as e:
                 self._send_json({"ok": False, "error": str(e)}, 400)
             return
