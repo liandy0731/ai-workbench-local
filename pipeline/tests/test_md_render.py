@@ -26,7 +26,7 @@ m = re.search(r"\.note-route\.hide[^{]*\{[^}]*display:none", dash)
 ok(m is not None, ".note-route.hide 规则带 display:none")
 m = re.search(r"\.note-answer-t\.hide[^{]*\{[^}]*display:none", dash)
 ok(m is not None, ".note-answer-t.hide 规则带 display:none（你的回答* 星标同样只在追问弹窗出现）")
-ok('routes:ASK_ROUTES' in dash, "追问回答弹窗仍带完整处理类型下拉（不受影响）")
+ok('ASK_ROUTES' not in dash, "ASK_ROUTES 处理类型下拉整体删除（铁律：追问只收答案）")
 i_open = dash.find("function openNote")
 i_close = dash.find("function closeNote")
 block = dash[i_open:i_close]
@@ -125,8 +125,9 @@ const sel = __el("noteRoute");
 if(sel.innerHTML!=="") bad.push("批阅弹窗没清空处理类型下拉");
 if(sel.innerHTML.indexOf("option")>=0) bad.push("批阅弹窗下拉里仍有 option");
 if(__el("noteAnswerTitle").innerHTML!=="" ) {} // 无害
-openNote({title:"回答追问",hint:"",routes:ASK_ROUTES,requireRoute:true},()=>{});
-if(__el("noteRoute").innerHTML.indexOf('value="extract"')<0) bad.push("追问弹窗的处理类型选项丢了");
+openNote({title:"回答追问",hint:"",requireAnswer:true},()=>{});
+if(typeof ASK_ROUTES!=="undefined") bad.push("ASK_ROUTES 仍在（追问下拉没删干净）");
+if(sel.innerHTML!=="") bad.push("回答弹窗也不该再出处理类型下拉");
 if(bad.length){ console.error("SMOKE_FAIL\n - "+bad.join("\n - ")); process.exit(1); }
 console.log("SMOKE_OK");
 """

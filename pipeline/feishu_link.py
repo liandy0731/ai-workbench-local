@@ -81,6 +81,8 @@ def _drop(req_id, action, content):
 _api_client = None
 
 CHAT_ID_FILE = os.path.join(BASE, "last_group_chat_id.txt")
+# 工作台待办卡片（只读，用于「在吗」等无指令消息的在线回执）
+WORKBENCH_PENDING = r"D:\WorkBuddy\个人工作台\workbench\pending_review.json"
 
 
 def _remember_chat(chat_id):
@@ -251,6 +253,19 @@ def _classify(text):
         rest = text.replace(req_id, "").strip()
         rest = re.sub(r"^(评审通过|评审驳回|批阅可以|批阅意见|回答)[:：,，、\s]*", "", rest).strip()
         low = text.lower()
+        # 2026-11-11 两段式分流：进门判定 / 执行追问回答，必须在「回答」兜底之前截住，
+        # 否则会被当成普通回答喂回需求分析（之前出过「批阅两字被喂给无关需求」的事故）。
+        if re.match(r"^\s*执行(?:追问)?(?:的)?回答\s*[:：,，]?", rest):
+            body = re.sub(r"^\s*执行(?:追问)?(?:的)?回答\s*[:：,，]?\s*", "", rest)
+            return req_id, "执行回答", body
+        # 2026-11-11 17:1x 铁律：一切素材先出纪要再分流。
+        # 旧简码「归档出纪要 / 转需求 / 直接归档」都并回「先出纪要」，
+        # 转需求/归档/落事项在分流卡上逐条定；出稿形态按用词猜（总结/摘要→summary）。
+        if re.search(r"(出纪要|只要纪要|归档留存|直接归档|出份?总结|归档)", rest):
+            doc = "summary" if re.search(r"(总结|摘要)", rest) else "minutes"
+            return req_id, "进门判定", f"digest|{doc}"
+        if re.search(r"(转需求|转为需求|提取需求|要做需求|按需求处理)", rest):
+            return req_id, "进门判定", "digest|minutes"
         if "驳回" in text:
             return req_id, "评审驳回", ""
         if "批阅" in text:
@@ -266,13 +281,16 @@ def _classify(text):
             else:
                 mm = re.search(r"分给?([\u4e00-\u9fa5A-Za-z0-9]{2,6})", rest)
                 assign = mm.group(1) if mm else None
-            if assign == "ai":
-                executor = ("workbuddy" if "workbuddy" in low
-                            else "dsh" if "dsh" in low else "codex")
-                seg = f"ai|{executor}"
-            else:
-                seg = assign or "待定"
-            return req_id, "评审通过", seg
+            executor = ("workbuddy" if "workbuddy" in low
+                        else "dsh" if "dsh" in low else "codex")
+            # 「通过，让AI做，归 GEO」→ 项目名随指令带下来；没带就留空，
+            # 回工作台一键补，不阻塞流程（老黄 2026-11-11 要求）。
+            try:
+                import project_bridge
+                proj = project_bridge.from_feishu(rest)
+            except Exception:
+                proj = ""
+            return req_id, "评审通过", f"{assign or '待定'}|{executor}|{proj}"
         return req_id, "回答", rest
     # 疑问/吐槽拦截：明显在问流程的消息（如「怎么评审」「去哪看产出」）
     # 不是回答，不挂到追问会话，直接答疑，避免被 agent 当回答吃掉
@@ -299,6 +317,43 @@ def _classify(text):
     if s:
         return s["id"], "回答", text
     return None, None, None
+
+
+def _status_reply():
+    """无指令消息（如「在吗」）的在线回执：一眼看出长连接通没通 + 当前待办。
+
+    只读，不写台账、不落指令；数据读不到就如实说明，绝不编数字。
+    文本带「【流水线】」前缀，会被回声过滤拦住，机器人不会对自己的回执再回一次。
+    """
+    now = datetime.now().strftime("%m-%d %H:%M")
+    lines = [f"【流水线】✅ 在线｜飞书长连接正常｜{now}"]
+    # 口径同工作台 dashboard.html 的 tabOf：req_ask=追问 / approval=待阅 / 其余=待审
+    try:
+        with open(WORKBENCH_PENDING, encoding="utf-8") as f:
+            items = (json.load(f).get("items") or [])
+        pend = [x for x in items if x.get("status") == "pending"]
+        ask = sum(1 for x in pend if x.get("kind") == "req_ask")
+        read = sum(1 for x in pend if x.get("kind") == "approval")
+        review = len(pend) - ask - read
+        lines.append(f"当前待办 {len(pend)} 条：追问 {ask} / 待审 {review} / 待阅 {read}")
+    except Exception as e:
+        lines.append(f"当前待办：工作台数据暂不可读（{type(e).__name__}）")
+    # 工作台卡片批阅后会销卡，需求会话仍可能留在流程中；两个口径分开列，不混算
+    try:
+        active = [s for s in _all_sessions()
+                  if s.get("status") in ("asking", "ready", "待批阅",
+                                        "executing", "self_review")]
+        if active:
+            by = {}
+            for s in active:
+                k = s.get("status") or "未知"
+                by[k] = by.get(k, 0) + 1
+            lines.append(f"需求流程中 {len(active)} 条：" +
+                         " / ".join(f"{k} {v}" for k, v in sorted(by.items())))
+    except Exception:
+        pass
+    lines.append("发「REQ编号 通过，让AI做」或把素材丢进来；纯闲聊不转给需求 agent。")
+    return "\n".join(lines)
 
 
 def _handle_text(text, open_id=None, sender_type="user", chat_type="p2p", chat_id=None):
@@ -349,10 +404,10 @@ def _handle_text(text, open_id=None, sender_type="user", chat_type="p2p", chat_i
         return
     req_id, action, content = _classify(text)
     if not req_id:
-        watcher.log(f"[feishu_link] 无进行中的追问会话，消息忽略：{text[:50]}")
-        _reply("当前没有等待回答的需求，这条消息未转达", chat_type, chat_id, open_id)
+        watcher.log(f"[feishu_link] 无指令消息，回在线状态：{text[:50]}")
+        _reply(_status_reply(), chat_type, chat_id, open_id)
         return
-    if action == "评审通过" and content == "待定":
+    if action == "评审通过" and content.startswith("待定|"):
         _reply(f"收到 {req_id} 的通过。请说明分工：自己做 / 让AI做（codex/dsh/workbuddy） / 分给谁", chat_type, chat_id, open_id)
         return
     _drop(req_id, action, content)

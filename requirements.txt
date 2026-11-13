@@ -6,6 +6,7 @@ lark-oapi                 # 飞书长连接，仅 feishu_link.py 用
 PyMuPDF                   # 读 PDF 正文，import 名 pymupdf / fitz
 rapidocr-onnxruntime      # 图片 OCR，可选；若本机 import 名是 rapidocr，按实际包调整
 pywin32                   # Windows 弹窗提醒，import 名 win32com，仅 Windows 需要
+XlsxWriter                # 台账同步.py 写 Excel 台账
 
 # 备注：
 # - OCR / PDF / 飞书 相关包都是可选功能，缺失不会导致工作台主流程启动失败

@@ -124,15 +124,13 @@ ok(cur["last_answer_route"] == "extract" and cur["last_answer_round"] == 3,
 ok(bool(cur["last_answer_at"]) and cur["last_answer_source"] == "workbench", "记住时间与来源")
 ok(any("待审队列" in t or "追问队列" in t for t in pushed), "飞书状态同步点明目标页卡")
 
-print("=== 6. 判「出纪要」时同步生成待审卡且带流转说明 ===")
+print("=== 6. route=minutes 不再生成待审卡（铁律：追问只收答案）===")
 cur2 = session("REQ-G", status="asking", round=1)
 da._load = lambda rid: cur2
 da.apply_answer("REQ-G", "只要一份会议纪要", source="workbench", route="minutes")
 g = card("REQ-G")
-ok(g["kind"] == "req_review" and g["status"] == "pending", "生成需求确认卡")
-ok(g.get("from_ask") is True and "确认后才开工" in g["transition_note"], "卡上自带来龙去脉")
-ok(any("由你刚才的回答生成" in t and "待审队列" in t for t in pushed),
-   "飞书回执也说明这张卡的来路")
+ok((g or {}).get("kind") != "req_review", "不再生成需求确认卡")
+ok(cur2["status"] == "analyzing", "回答后继续分析，类型被忽略")
 
 print("=== 7. 产出文件名只收可阅读的正文 ===")
 out = os.path.join(TMP, "out")

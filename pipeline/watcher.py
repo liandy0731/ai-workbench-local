@@ -999,10 +999,43 @@ def mirror_to_ob(content, src_name, report_path, j, registered):
         log(f"OB 镜像失败（不影响本地流程）：{e}")
 
 
+def _builtin_gate(path):
+    """内置转写优先门（2026-11-12 方案2）：'wait'=排队等 WorkBuddy 自动化回填，
+    'proceed'=走原 API 转写（豆包/百炼兜底）。不吞件：超时/失败一律放行兜底。"""
+    try:
+        import builtin_asr
+    except Exception:
+        return "proceed"
+    if not builtin_asr.enabled():
+        return "proceed"
+    name = os.path.basename(path)
+    st = builtin_asr.state(path)
+    if st == "done":
+        return "proceed"          # 自动化已回填缓存，transcribe_audio 直接命中
+    if st is None:
+        builtin_asr.enqueue(path)
+        log(f"已排队内置转写（等 WorkBuddy 自动化回填）：{name}")
+        feishu_push(f"已收到录音素材：{name}，优先走内置转写（一般十几分钟内回填），"
+                    f"转写完成后自动出纪要")
+        return "wait"
+    if st == "pending":
+        if builtin_asr.is_timeout(path):
+            log(f"内置转写排队超时（>{builtin_asr.timeout_minutes():.0f} 分钟），落豆包兜底：{name}")
+            return "proceed"
+        return "wait"
+    if st == "failed":
+        log(f"内置转写失败（{builtin_asr.fail_reason(path)}），落豆包兜底：{name}")
+        feishu_push(f"录音「{name}」内置转写失败，已自动转豆包兜底，不耽误出纪要")
+        return "proceed"
+    return "proceed"
+
+
 def process(path):
     name = os.path.basename(path)
     is_audio = name.lower().endswith(AUDIO_EXT)
     dedup = None
+    if is_audio and _builtin_gate(path) == "wait":
+        return  # 排队等内置转写回填，下轮再走分析链
     log(f"发现新入库：{name}")
     # 收到素材即时反馈（2026-11-05 老黄要求：收件要有回音）
     if is_audio:
@@ -1013,6 +1046,12 @@ def process(path):
         content = transcribe_audio(path)
         if content is None:
             return  # 转写失败/未配 key，已移 _待人工 并弹窗
+        # 内置优先队列收尾：API 兜底/缓存命中都算落定，清掉排队条目防重复回填
+        try:
+            import builtin_asr
+            builtin_asr.mark_settled(path)
+        except Exception:
+            pass
         # ===== 录音重发分流（2026-11-07 老黄要求）=====
         # 老的 processed_hashes 是「处理过就一律跳过」，会把没评审过的录音也吞掉。
         # 这里先按「有没有评审过」判定：评审过的跳过，没评审过的照常加进来。
@@ -1050,8 +1089,13 @@ def process(path):
             tp = os.path.join(OUT, f"转写稿_{os.path.splitext(name)[0]}.md")
             if not os.path.exists(tp):
                 with open(tp, "w", encoding="utf-8") as f:
+                    try:
+                        import builtin_asr
+                        engine = builtin_asr.engine_label(path)
+                    except Exception:
+                        engine = "百炼 " + ASR_MODEL
                     f.write(f"# 录音转写稿 · {os.path.splitext(name)[0]}\n\n"
-                            f"**来源**：{name}　**转写**：百炼 {ASR_MODEL}（说话人分离，编号≠真实身份）\n\n---\n\n{content}\n")
+                            f"**来源**：{name}　**转写**：{engine}（说话人分离，编号≠真实身份）\n\n---\n\n{content}\n")
                 log(f"转写稿已留档：{tp}")
             else:
                 log(f"转写稿留档已存在，跳过：{tp}")
@@ -1487,14 +1531,23 @@ def pull_answers():
         req_id, action = parts[0], parts[1]
         arg = parts[2] if len(parts) > 2 else ""
         executor = parts[3] if len(parts) > 3 else "codex"
+        proj = parts[4] if len(parts) > 4 else ""
         import demand_agent
         try:
             if action == "回答":
                 src = "feishu" if name.startswith("feishu_") else "claw"
                 demand_agent.apply_answer(req_id, body or arg, source=src)
+            elif action == "进门判定":
+                # 群里简码：归档出纪要 / 转需求。混合处置只能在工作台勾选片段。
+                doc = parts[3] if len(parts) > 3 and parts[3] else "summary"
+                demand_agent.apply_intake(
+                    req_id, {"route": arg, "doc_kind": doc},
+                    source="feishu")
+            elif action == "执行回答":
+                demand_agent.apply_exec_answer(req_id, body or arg, source="feishu")
             elif action == "评审通过":
                 demand_agent.apply_review(req_id, "通过", assignment=(arg or None),
-                                          executor=executor)
+                                          executor=executor, project_id=proj)
             elif action == "评审驳回":
                 demand_agent.apply_review(req_id, "驳回")
             elif action == "批阅可以":
@@ -1543,6 +1596,22 @@ def retry_stuck_analyzing():
         except Exception:
             continue
         if s.get("status") != "analyzing":
+            continue
+        # 2026-11-12 进门免判定：intake_pending = 出纪要失败等老黄重试，不是「卡住」。
+        if s.get("intake_pending"):
+            continue
+        # dispatch_pending 分两种：纪要已出=等老黄分流（不是卡住，绝不能续跑
+        # 需求分析绕过分流卡）；纪要没出=出稿 worker 可能死了，补拉一个。
+        if s.get("dispatch_pending"):
+            if s.get("digest_path"):
+                continue
+            try:
+                import demand_agent
+                log(f"{s['id']} 出纪要卡住超10分钟，补拉 worker")
+                demand_agent._start_analysis_worker(s["id"])
+                done += 1
+            except Exception as e:
+                log(f"{s['id']} 补拉出纪要 worker 失败：{e}")
             continue
         try:
             import demand_agent
@@ -1604,9 +1673,55 @@ def _audio_needs_asr(p):
         return True
 
 
+def resolve_stale_exec_asks():
+    """执行追问超时兜底：超过 30 分钟没答 → 按最保守假设继续，绝不把单子挂死。
+
+    起独立 worker 续跑，不阻塞心跳主循环；同一条只触发一次。
+    """
+    sess_dir = os.path.join(BASE, "需求会话")
+    if not os.path.isdir(sess_dir):
+        return
+    try:
+        import demand_agent
+        import exec_ask
+    except Exception:
+        return
+    for fn in os.listdir(sess_dir):
+        if not fn.endswith(".json"):
+            continue
+        p = os.path.join(sess_dir, fn)
+        try:
+            s = json.load(open(p, encoding="utf-8"))
+        except Exception:
+            continue
+        if not s.get("exec_ask_at") or s.get("exec_ask_timeout_started"):
+            continue
+        if not exec_ask.is_stale(s):
+            continue
+        s["exec_ask_timeout_started"] = True
+        s["exec_ask_round"] = exec_ask.MAX_EXEC_ASKS  # 超时后不许再举手，防循环
+        try:
+            demand_agent._save(s)
+        except Exception:
+            continue
+        try:
+            import subprocess
+            flags = 0x08000000 | 0x00000200
+            subprocess.Popen(
+                [sys.executable, os.path.join(BASE, "exec_worker.py"),
+                 s["id"], "execask"],
+                cwd=BASE, stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                close_fds=True, creationflags=flags)
+            log(f"{s['id']} 执行追问超时，已拉起独立 worker 按最保守口径继续")
+        except Exception as e:
+            log(f"{s['id']} 执行追问超时续跑失败：{e}")
+
+
 def scan_once():
     retry_stuck_analyzing()
     retry_stuck_executing()
+    resolve_stale_exec_asks()
     pull_answers()
     pull_from_recorder()
     pull_from_ob_wait()
@@ -1626,6 +1741,14 @@ def scan_once():
         if name.startswith("~") or not name.lower().endswith(SUPPORTED_EXT):
             continue
         if name.lower().endswith(AUDIO_EXT) and _audio_needs_asr(p):
+            # 内置优先排队中（未超时）的音频不占 API 转写预算、不空转 process
+            try:
+                import builtin_asr
+                if (builtin_asr.enabled() and builtin_asr.state(p) == "pending"
+                        and not builtin_asr.is_timeout(p)):
+                    continue
+            except Exception:
+                pass
             if budget <= 0:
                 deferred += 1
                 continue

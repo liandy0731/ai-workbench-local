@@ -230,36 +230,31 @@ parts = mm.split_sections(GOOD)
 ok([p[2] for p in parts].count(1) == 1 and [p[2] for p in parts].count(3) == 1
    and [p[2] for p in parts].count(5) == 1, "章节归类正确")
 
-print("=== 5. 工作台需求确认卡带纪要规格 ===")
-s = make_session("REQ-TEST-MM1")
-da._sync_workbench(s, "req_ask")
-out = da.apply_answer("REQ-TEST-MM1", "只要一份会议纪要", source="workbench",
-                      route="minutes")
-ok(out["status"] == "ready" and out["route"] == "minutes", "状态到需求确认")
-ok(out.get("minutes_spec") == mm.SPEC_VERSION, "会话打上规格版本标记")
-d = out["draft"]
-ok(all(k in d["交付物"] for k in ("①", "②", "③", "④", "【待确认】")), "交付物写明四块")
-ok("归并" in d["要做的事"] and "3 分钟" in d["要做的事"], "要做的事强调归并与可读")
-ok("结构硬检查" in d["验收标准"], "验收标准含结构检查")
-card = entry("REQ-TEST-MM1")
-ok(card.get("kind") == "req_review", "换成需求确认卡")
-req_text = card["draft"]["requirement"]
-ok(all(k in req_text for k in ("〖交付物〗", "〖验收标准〗", "①", "【待确认】")),
-   "卡片正文原样显示规格，老黄确认前能看见")
-ok(any("会议纪要" in p for p in pushed), "飞书同步判定结果")
-
-print("=== 6. 只约束纪要，不误伤内容总结 / 提取需求 ===")
-s = make_session("REQ-TEST-MM2")
-out2 = da.apply_answer("REQ-TEST-MM2", "只要一份内容总结", source="workbench",
-                       route="summary")
-ok("①" not in out2["draft"]["交付物"], "内容总结不带纪要结构")
-ok(not out2.get("minutes_spec"), "内容总结不打纪要规格标记")
-p_min = da.build_exec_prompt(da._load("REQ-TEST-MM1"))
-p_sum = da.build_exec_prompt(da._load("REQ-TEST-MM2"))
+print("=== 5. 纪要规格：交付物四块齐全，执行提示按 minutes_spec 注入 ===")
+task = mm.task_spec()
+deliverable = mm.deliverable_spec("")
+acceptance = mm.acceptance_spec()
+ok(all(k in deliverable for k in ("①", "②", "③", "④", "【待确认】")), "交付物写明四块")
+ok("归并" in task and "3 分钟" in task, "要做的事强调归并与可读")
+ok("结构硬检查" in acceptance, "验收标准含结构检查")
+s = make_session("REQ-TEST-MM1", status="ready")
+s["route"] = "minutes"
+s["minutes_spec"] = mm.SPEC_VERSION
+s["draft"] = {"背景": "b", "要做的事": task, "交付物": deliverable,
+              "验收标准": acceptance}
+da._save(s)
+p_min = da.build_exec_prompt(s)
 ok("① 核心结论" in p_min and "已定" in p_min, "纪要执行提示注入模板")
 ok("⑤ 附：原文索引" in p_min, "含可选附录章节")
-ok("① 核心结论" not in p_sum, "内容总结执行提示不注入")
 ok("_原始素材.md" in p_min and "严禁只凭摘述" in p_min, "素材保真规矩没被覆盖")
+
+print("=== 6. 只约束纪要，不误伤普通需求稿 ===")
+s2 = make_session("REQ-TEST-MM2", status="ready")
+s2["draft"] = {"背景": "b", "要做的事": "t", "交付物": "一份内容总结",
+               "验收标准": "a"}
+da._save(s2)
+p_sum = da.build_exec_prompt(s2)
+ok("① 核心结论" not in p_sum, "无规格标记不注入纪要模板")
 old = make_session("REQ-TEST-MM3", status="ready")
 old["minutes_spec"] = mm.SPEC_VERSION
 ok("① 核心结论" in da.build_exec_prompt(old), "历史老单只带规格标记也生效")
@@ -307,13 +302,24 @@ tip = mb.suggest_deliverable("会议录音")
 ok(all(k in tip for k in ("结论", "待办", "未决")), "提示同步成新口径")
 ok(mb.detect_route_from_text("只要一份会议纪要") == "minutes", "类型仍由老黄判")
 
-print("=== 10. 端到端：判定 → 确认卡 → 执行提示 → 自批阅链路串起来 ===")
+print("=== 10. 端到端：追问 route 不再改道，纪要规格只认 minutes_spec 标记 ===")
 s = make_session("REQ-TEST-MM6")
-out = da.apply_answer("REQ-TEST-MM6", "出会议纪要", source="workbench", route="minutes")
+s["draft"] = {"背景": "b", "要做的事": "t", "交付物": "一份内容总结",
+              "验收标准": "a"}
+da._save(s)
+da._run_round = lambda x: x
+da.apply_answer("REQ-TEST-MM6", "出会议纪要", source="workbench", route="minutes")
 loaded = da._load("REQ-TEST-MM6")
 p = da.build_exec_prompt(loaded)
-ok("核心结论" in p and "【待确认】" in p and "未决事项与风险" in p,
-   "执行提示四块齐全")
-ok("老黄评审补充" not in p or True, "评审补充通道未被破坏")
+ok("核心结论" not in p, "route=minutes 不再注入纪要模板（铁律：追问只收答案）")
+s2 = make_session("REQ-TEST-MM6B", route="minutes", status="ready")
+s2["minutes_spec"] = mm.SPEC_VERSION
+s2["draft"] = {"背景": "b", "要做的事": "t", "交付物": "一份会议纪要",
+               "验收标准": "a"}
+da._save(s2)
+p2 = da.build_exec_prompt(da._load("REQ-TEST-MM6B"))
+ok("核心结论" in p2 and "【待确认】" in p2 and "未决事项与风险" in p2,
+   "带 minutes_spec 标记的单子执行提示四块齐全")
+ok("老黄评审补充" not in p2 or True, "评审补充通道未被破坏")
 
 print("\n全部通过：%d 项" % PASS[0])

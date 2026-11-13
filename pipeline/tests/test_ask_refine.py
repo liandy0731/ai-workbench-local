@@ -205,8 +205,9 @@ ok(c["ask_history"][0]["answer"], "卡片上能看到自己上一轮怎么答的
 ok([x.get("route") for x in s["ask_history"]] == ["extract", "minutes", "minutes"],
    "台账记下每轮各自选的类型（前端「前几轮你定的」数据源）")
 da_src = open(da.__file__, encoding="utf-8").read()
-ok('s["last_answer_route"] = route or "extract"' in da_src,
-   "每轮提交都覆盖 last_answer_route（最终处理方式以最后一轮为准）")
+ok('s["last_answer_route"] = route' in da_src
+   and 'route or "extract"' not in da_src,
+   "route 只留痕，空值不再默认 extract（铁律）")
 ok('route = s.get("last_answer_route") or s.get("route") or ""' in da_src,
    "出卡/出稿取最后一轮提交的处理类型")
 s2 = session(rid="REQ-TEST-PREVROUTE", round=1)

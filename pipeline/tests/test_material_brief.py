@@ -152,26 +152,22 @@ ok(it.get("kind") == "req_ask" and it.get("status") == "pending", "追问卡已�
 ok(it.get("material_brief", {}).get("read_points"), "卡上带原文直出要点")
 ok(len(it["material_brief"]["ask_evidence"]) == len(QS), "卡上带逐问依据")
 
-print("=== 9. 老黄判「只要一份会议纪要」→ 停止追问、出需求确认卡 ===")
+print("=== 9. 追问回答不再按类型改道（铁律：处理方式在进门/分流已定）===")
 s = make_session("REQ-TEST-MIN")
 da._sync_workbench(s, "req_ask")
 out = da.apply_answer("REQ-TEST-MIN", "只要一份会议纪要", source="workbench", route="minutes")
-ok(out["status"] == "ready" and out["route"] == "minutes", "状态直接到需求确认")
-ok("会议纪要" in out["draft"]["交付物"], "交付物按老黄判的类型写死")
-ok("不提取待办需求" in out["draft"]["背景"], "背景如实说明不提取需求")
-ok(not out["questions"], "不再追问")
-ok(not started, "不再拉分析进程追问")
-ok(entry("REQ-TEST-MIN").get("kind") == "req_review", "卡片换成需求确认卡")
-ok("不再追问" in "".join(pushed), "飞书群同步了判定结果")
+ok("REQ-TEST-MIN" in rounds, "route=minutes 被忽略，仍继续分析轮次")
+ok(out["status"] == "analyzing", "回答只进分析，不再直达需求确认")
+ok(not out.get("draft"), "不再生成「只要一份纪要」的需求稿")
+ok(entry("REQ-TEST-MIN").get("status") == "answered", "旧追问卡已销账")
 
-print("=== 10. 老黄判「直接归档」→ 销卡留档、不产出 ===")
+print("=== 10. route=archive 同样被忽略，不再直接归档 ===")
 s = make_session("REQ-TEST-ARC")
 da._sync_workbench(s, "req_ask")
-out = da.apply_answer("REQ-TEST-ARC", "", source="workbench", route="archive")
-ok(out["status"] == "done" and out["route"] == "archive", "状态归档")
-ok(entry("REQ-TEST-ARC").get("status") == "archived", "工作台卡已销")
-ok(entry("REQ-TEST-ARC").get("route") == "archive", "判定类型留档")
-ok(any("生成产出" in p for p in pushed), "飞书说明不生成产出")
+out = da.apply_answer("REQ-TEST-ARC", "这条先按纪要路线处理", source="workbench", route="archive")
+ok("REQ-TEST-ARC" in rounds, "继续分析，不走直接归档")
+ok(out["status"] == "analyzing", "状态仍在分析，不落 done")
+ok(entry("REQ-TEST-ARC").get("status") == "answered", "追问卡正常销账")
 
 print("=== 11. 老黄判「提取需求 / 其它」→ 继续把拿不准的问清楚 ===")
 s = make_session("REQ-TEST-EXT")
@@ -182,21 +178,22 @@ ok("REQ-TEST-EXT" in rounds, "继续跑分析轮次")
 ok(entry("REQ-TEST-EXT").get("status") == "answered", "旧追问卡已销账")
 ok(any(h[0] == "u" for h in out["history"]), "回答写进原始记录")
 
-print("=== 12. 接口校验：类型必填、非法类型拦下、状态守卫 ===")
+print("=== 12. 接口校验：空答案拦下、route 字段忽略、状态守卫 ===")
 make_session("REQ-TEST-API")
-ok(serve.handle_answer({"id": "REQ-TEST-API", "answer": "", "route": "archive"})["ok"],
-   "选了归档可以不写文字")
+try:
+    serve.handle_answer({"id": "REQ-TEST-API", "answer": "", "route": "archive"})
+    ok(False, "空答案不应通过（route 不再顶替答案）")
+except ValueError:
+    ok(True, "空答案被拦下（route 无效化）")
 try:
     serve.handle_answer({"id": "REQ-TEST-API", "answer": "", "route": ""})
-    ok(False, "空答案且未选类型应被拦")
+    ok(False, "空答案且无附件应被拦")
 except ValueError:
-    ok(True, "空答案且未选类型被拦下")
+    ok(True, "空答案且无附件被拦下")
 make_session("REQ-TEST-BAD")
-try:
-    serve.handle_answer({"id": "REQ-TEST-BAD", "answer": "x", "route": "guess_it"})
-    ok(False, "非法类型应被拦")
-except ValueError:
-    ok(True, "非法类型被拦下")
+ok(serve.handle_answer({"id": "REQ-TEST-BAD", "answer": "x",
+                        "route": "guess_it"})["ok"],
+   "route 字段被忽略（旧类型值不再报错）")
 make_session("REQ-TEST-GUARD", status="done")
 try:
     serve.handle_answer({"id": "REQ-TEST-GUARD", "answer": "x", "route": "extract"})

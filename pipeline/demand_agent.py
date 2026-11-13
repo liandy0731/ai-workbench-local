@@ -20,10 +20,11 @@ import base64
 import contextvars
 import subprocess
 import sys
+import shutil
 import threading
 import time
 from contextlib import contextmanager
-from datetime import datetime
+from datetime import datetime, timedelta
 
 import requests
 
@@ -31,6 +32,11 @@ import material_brief
 import material_time
 import meeting_minutes
 import model_router
+# 2026-11-11 C2 打通：进门分流 / 项目主轴 / 需求→事项 / 执行追问
+import intake_router
+import project_bridge
+import task_bridge
+import exec_ask
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 SESSION_DIR = os.path.join(BASE, "需求会话")
@@ -507,7 +513,7 @@ def record_answer(s, answer_text, route, source):
             continue
         if x.get("route"):
             prev = str(x["route"])
-    picked = route or "extract"
+    picked = route or ""
     rec["answer"] = answer_text
     rec["route"] = picked
     rec["answer_at"] = _now()
@@ -604,16 +610,21 @@ def save_answer_attachments(s, attachments):
 def _sync_workbench(s, kind, output_files=None):
     """把会话状态同步成工作台待办条目（upsert，按 id 匹配）。
 
-    kind 与工作台四个页卡一一对应：
-      req_ask    → ① 追问队列
+    kind 与工作台页卡对应：
+      req_intake → ② 待审队列最上面的「进门判定」卡（2026-11-11 老黄：判定提前、不追问）
+      req_ask    → ① 追问队列（需求追问；执行追问也复用这个 kind + ask_source）
       req_review → ② 待审队列
-      approval   → ④ 待阅队列（产出全文 + 批阅；2026-11-07 老黄要四页卡后恢复）
-      ③ 事项管理由工作台自己的 data.json 驱动，不走这里。
+      approval   → ④ 待阅队列（产出全文 + 批阅）
+      ③ 事项管理由工作台自己的 data.json 驱动，但批阅通过会由 task_bridge 落一条。
     """
     try:
         d = s.get("draft") or {}
         # 展示层单点兜底：无论模型/历史数据给的是字符串还是对象，工作台只收纯文本
-        qs = material_brief.normalize_questions(s.get("questions"))[0]
+        # 执行追问复用追问卡，但问题来自执行阶段的约定文件，不混进需求分析的问题台账
+        if str(s.get("ask_source") or "") == "exec" and s.get("exec_question"):
+            qs = [str(s["exec_question"])]
+        else:
+            qs = material_brief.normalize_questions(s.get("questions"))[0]
         raw = _read_pending_raw()
         items = raw["items"]
         entry = next((x for x in items if x.get("id") == s["id"]), None)
@@ -660,19 +671,57 @@ def _sync_workbench(s, kind, output_files=None):
             entry.get("source_file", ""),
             received_at=s.get("created_at") or entry.get("created_at") or "",
             span=(entry.get("material_brief") or {}).get("span", ""))
+        # 2026-11-11 C2：项目主轴只认 data.json；会话没 project_id 时沿用旧值兼容存量，
+        # 但不再无条件写死「超哥需求」（以前模型判的项目名就是在这里被丢掉的）。
+        entry["project_id"] = s.get("project_id") or ""
+        entry["project_name"] = project_bridge.display(s, entry)
+        entry["intake"] = (s.get("intake_suggest") if kind == "req_intake"
+                           else None)
+        entry["intake_decided"] = s.get("intake_decision") or None
+        # 2026-11-12 进门免判定：这张卡只剩「出纪要失败后一键重试」一个用途，
+        # 失败原因要摆在卡面上，否则老黄不知道为什么要点重试。
+        entry["intake_error"] = s.get("intake_error") or ""
+        # 2026-11-11 老黄的顺序：先出纪要 → 再看哪些归档/落事项/转需求。
+        # 分流卡要能直接读纪要、逐条勾去向，所以条目清单原样带到卡上。
+        entry["dispatch"] = ({
+            "doc_kind": s.get("doc_kind") or "",
+            "doc_kind_label": intake_router.DOC_KIND_LABELS.get(
+                s.get("doc_kind") or "", "内容纪要"),
+            "file": os.path.basename(str(s.get("digest_path") or "")),
+            "path": s.get("digest_path") or "",
+            "items": [dict(x) for x in (s.get("digest_items") or [])],
+            "labels": intake_router.ITEM_ROUTE_LABELS,
+            "project_id": s.get("project_id") or "",
+            "project_name": project_bridge.display(s, entry),
+            "assignee_options": [list(x) for x in task_bridge.ASSIGNEE_OPTIONS],
+        } if kind == "req_dispatch" else None)
+        entry["ask_source"] = s.get("ask_source") or ("exec" if kind == "req_ask"
+                                                      and s.get("exec_ask_at") else "req")
+        entry["source_req"] = s.get("parent_id") or ""
         entry["draft"] = {
             "title": s.get("title", ""),
-            "project": s.get("project") or "超哥需求",
+            "project": project_bridge.display(s, entry) or "未归属",
             "iu": "",
             "due": "",
-            "requirement": ((f"〖⚠️素材缺口〗{d.get('素材缺口', '')}\n"
-                             if d.get("素材缺口") else "")
+            "requirement": ((f"〖已按批阅意见变更·第{(s.get('spec_override') or {}).get('version')}版〗"
+                             f"交付形态＝{(s.get('spec_override') or {}).get('label', '')}；"
+                             "旧交付物与旧验收标准已作废\n"
+                             if s.get("spec_override") else "")
+                            + (f"〖⚠️素材缺口〗{d.get('素材缺口', '')}\n"
+                               if d.get("素材缺口") else "")
                             + f"〖背景〗{d.get('背景', '')}\n〖要做的事〗{d.get('要做的事', '')}\n"
                             f"〖交付物〗{d.get('交付物', '')}\n〖验收标准〗{d.get('验收标准', '')}"),
             "questions": qs,
         }
         entry["output_dir"] = s.get("output_dir")
         entry["output_files"] = output_files or []
+        # 2026-11-10 老黄：产物多的时候要能看出「哪几份过了、哪几份没过」，
+        # 不能整单一个结论把合格的也拖着重做。
+        entry["artifact_review"] = [
+            {"name": x.get("name"), "pass": bool(x.get("pass")),
+             "issues": list(x.get("issues") or [])[:4]}
+            for x in (s.get("artifact_review") or [])
+            if isinstance(x, dict) and x.get("name")]
         entry["exec_failed"] = bool(s.get("exec_failed"))
         entry["workbuddy_fallback"] = bool(s.get("workbuddy_fallback"))
         # 2026-11-09 老黄问「核实细节回答我的是哪个 AI」：先把「这份产出谁写的」
@@ -751,6 +800,21 @@ def _mark_ask_answered(req_id, answer_text, source="claw"):
             pass
 
 
+def _patch_pending(req_id, fields):
+    """给已有卡补字段（项目、自动事项编号等），不碰状态、不碰评审记录。"""
+    try:
+        d = _read_pending_raw()
+        for x in d.get("items", []):
+            if x.get("id") == req_id:
+                x.update(fields)
+                if isinstance(x.get("draft"), dict) and fields.get("project_name"):
+                    x["draft"]["project"] = fields["project_name"]
+                break
+        _write_pending_raw(d)
+    except Exception as e:
+        watcher.log(f"{req_id} 卡片补字段失败：{e}")
+
+
 def _close_workbench(s, result, note=""):
     """会话终态 → 工作台对应条目标记已处理"""
     try:
@@ -820,16 +884,35 @@ def _recent_duplicate(source_file, minutes=60):
     return None
 
 
-def new_session(source_file, material, async_round=True):
-    """素材入库 → 建会话档案 → 起独立进程分析（不阻塞心跳主循环）"""
+def new_session(source_file, material, async_round=True, skip_intake=False,
+                parent_id="", segment_range="", project_id=""):
+    """素材入库 → 建会话档案 → 自动出纪要（出稿走独立 worker，不堵心跳）。
+
+    skip_intake=True 给分流卡「转需求」生成的子需求用：去向已经在分流时定过，
+    不需要再问一次，直接进需求分析。
+    2026-11-12 老黄：进门判定免了，素材进门直接出纪要，人只在分流卡出场；
+    唯一例外是一句话纯派活（suggest 判 extract）自动短路、直接进分析。
+    """
     os.makedirs(SESSION_DIR, exist_ok=True)
     dup = _recent_duplicate(source_file)
     if dup is not None:
         watcher.log(f"同素材已有需求 {dup['id']}，跳过重复建会话：{source_file}")
-        if dup.get("status") == "analyzing" and not dup.get("draft"):
+        # 心跳重扫不能抢跑：intake_pending=出纪要失败等重试，
+        # dispatch_pending=出纪要中/等分流——这两种都不能替老黄跑需求分析。
+        if (dup.get("status") == "analyzing" and not dup.get("draft")
+                and not dup.get("intake_pending") and not dup.get("dispatch_pending")):
             _start_analysis_worker(dup["id"])
         return dup
-    req_id = "REQ-" + datetime.now().strftime("%Y%m%d-%H%M%S")
+    # 2026-11-11：编号只精确到秒，同秒建多条会话（一次投十几份录音、
+    # 混合分片生成子需求）会撞号、_save 互相覆盖。撞号时把秒位顺延一格，
+    # 仍保持 REQ-8位-6位 格式，飞书编号正则 / 产出目录规则都不用改。
+    base = datetime.now().strftime("%Y%m%d-%H%M%S")
+    req_id = "REQ-" + base
+    n = 1
+    while os.path.exists(os.path.join(SESSION_DIR, req_id + ".json")):
+        shifted = datetime.strptime(base, "%Y%m%d-%H%M%S") + timedelta(seconds=n)
+        req_id = "REQ-" + shifted.strftime("%Y%m%d-%H%M%S")
+        n += 1
     # 素材全文保留，不再 2 万字硬截断（老黄 2026-11-07：截断等于「只看了半段就下结论」）
     gap = material_gap(material)
     s = {"id": req_id, "title": os.path.splitext(source_file)[0],
@@ -838,6 +921,13 @@ def new_session(source_file, material, async_round=True):
          "round": 0, "history": [], "draft": {}, "questions": [],
          "status": "analyzing", "assignment": None, "doc_url": None,
          "output_dir": None, "self_review_round": 0,
+         # 2026-11-12 老黄：进门判定免了，直接出纪要。intake_pending 只剩
+         # 「出纪要失败后的兜底确认卡」在用；dispatch_pending 挡住心跳续跑分析。
+         "intake_pending": False,
+         "intake_suggest": (None if skip_intake else
+                            intake_router.suggest_intake(source_file, material)),
+         "parent_id": parent_id, "segment_range": segment_range,
+         "project_id": project_id, "project": project_bridge.name_of(project_id),
          "created_at": _now(), "updated_at": _now()}
     if gap:
         watcher.log(f"{req_id} 素材含附件缺口，分析时须向老黄索要原件：{gap[:100]}")
@@ -848,11 +938,45 @@ def new_session(source_file, material, async_round=True):
         audio_dedup.link_session(source_file, material, req_id)
     except Exception:
         pass  # 台账只做辅助，不能拖垮需求分析
-    watcher.log(f"需求会话建立：{req_id}（来源：{source_file}）")
-    watcher.feishu_push(f"已收到素材：{source_file}，需求分析 agent 开工（{req_id}）")
+    if skip_intake:
+        watcher.log(f"子需求建立：{req_id}（父 {parent_id}，{segment_range}），直接分析")
+        watcher.feishu_push(
+            f"{parent_id} 的第 {segment_range or '?'} 条已转成子需求 {req_id}，"
+            f"独立追问/派活/批阅；原文仍挂在主素材下。")
+        if async_round and _start_analysis_worker(req_id):
+            return s
+        return _run_round(s)
+    sug = s["intake_suggest"]
+    # 2026-11-11 17:1x 铁律例外：≤300 字一句话纯派活自动短路，不为出纪要绕路
+    if sug and sug.get("route") == "extract":
+        s["intake_pending"] = False
+        s["intake_decision"] = {"route": "extract", "doc_kind": "", "note": "",
+                                "auto": "一句话纯派活，自动短路进分析",
+                                "at": _now(), "source": "auto"}
+        s["route"] = "extract"
+        _save(s)
+        watcher.log(f"{req_id} 一句话纯派活，自动短路直接进需求分析（铁律例外）")
+        watcher.feishu_push(
+            f"已收到素材：{source_file}（{req_id}）\n"
+            "这句话是一件明确的活，按铁律例外直接进需求分析（不绕纪要）；"
+            "有拿不准的会进【追问队列】。")
+        if async_round and _start_analysis_worker(req_id):
+            return s
+        return _run_round(s)
+    # 2026-11-12 老黄：进门判定免了——直接出纪要，人只在分流卡出场。
+    doc_kind = (sug or {}).get("doc_kind") or intake_router.default_doc_kind(
+        source_file, material)
+    s["route"] = "digest"
+    s["dispatch_pending"] = True   # 先落标记再拉 worker：出纪要期间不许跑需求分析
+    _save(s)
+    watcher.log(f"需求会话建立：{req_id}（来源：{source_file}），自动出纪要（进门判定已取消）")
+    watcher.feishu_push(
+        f"已收到素材：{source_file}（{req_id}）\n"
+        "直接出纪要；出完给你一张分流卡，逐条选「只归档 / 落事项 / 转需求」。"
+        "群里也可回「" + req_id + " 进门判定 <口径>」补充出稿口径。")
     if async_round and _start_analysis_worker(req_id):
         return s
-    return _run_round(s)
+    return auto_digest(req_id, doc_kind=doc_kind, source="auto")
 
 
 def attach_material(req_id, source_file, material, reasons=None, batch_id=None):
@@ -935,6 +1059,11 @@ def attach_material(req_id, source_file, material, reasons=None, batch_id=None):
 
 def _run_round(s):
     """跑一轮分析：信息够→ready+推待审；不够→asking+飞书推追问"""
+    # 护栏：出纪要失败等重试 / 纪要已出等分流，都不能抢跑需求分析
+    # （跑分析就绕过分流卡，等于替老黄决定哪些条目转需求）。
+    if s.get("intake_pending") or s.get("dispatch_pending"):
+        watcher.log(f"{s['id']} 等重试出纪要/等分流，不跑需求分析")
+        return s
     s["round"] += 1
     hist = "\n".join(f"[{'agent' if h[0] == 'a' else '老黄'}] {h[1][:800]}"
                      for h in s["history"])
@@ -1051,27 +1180,498 @@ def _run_round(s):
             + (f"我从原件里读到了什么（分部分概要）：\n{peek}" if peek else "")
             + upd_note
             + f"需要你补充：{qs}\n"
-            "另请说一句这份素材怎么处理：提取成待办需求 / 只要一份会议纪要或内容总结 / "
-            "直接归档不用做 / 其它。类型由你定，我不替你猜。\n"
             "——推荐到智能工作台【追问队列】一次答完（按第 1 轮 / 第 2 轮分组，"
-            "能看逐条原文、直接选类型，写完再提交不会误发）；"
+            "能看逐条原文、写完再提交不会误发）；"
             f"不在电脑前就在本群回「{s['id']} 回答：…」")
         watcher.log(f"{s['id']} 第{s['round']}轮追问：{qs[:100]}")
         _sync_workbench(s, "req_ask")
     return s
 
 
+def _archive_deliverable(s, doc_kind, material=None, segment_note="", extra="",
+                         filename_suffix=""):
+    """归档留存：内置模型直接出稿 → 写盘 → 不追问、不派活、不进自批阅。
+
+    出稿失败也不丢素材：退回「原文照录」并在开头写明需人工整理，
+    绝不交一份空稿还标成已完成。
+    """
+    out_dir = s.get("output_dir") or output_dir_for(s)
+    os.makedirs(out_dir, exist_ok=True)
+    write_material_files(s, out_dir)
+    task, deliverable, acceptance = intake_router.deliverable_spec(doc_kind)
+    src = s.get("material", "") if material is None else material
+    gap = s.get("material_gap") or ""
+    prompt = (f"【逐条原文全文，未经改写】\n{str(src)[:60000]}\n\n"
+              + (f"【素材缺口】{gap}：涉及这些附件的结论一律标"
+                 f"「未核实（附件正文未收到）」，不得凭文件名猜内容。\n" if gap else "")
+              + f"【整理要求】{task}\n【交付形态】{deliverable}\n"
+                f"【保真要求】{acceptance}\n"
+              + (f"【本段范围】{segment_note}\n" if segment_note else "")
+              + (f"【老黄补充】{extra}\n" if extra else ""))
+    try:
+        with llm_role("writer"):
+            text = (_llm(intake_router.digest_system(doc_kind), prompt,
+                         timeout=600) or "").strip()
+    except Exception as e:
+        watcher.log(f"{s['id']} 归档出稿调用失败：{e}")
+        text = ""
+    if text.startswith("```"):
+        text = re.sub(r"^```[A-Za-z]*\s*", "", text)
+        text = re.sub(r"\s*```$", "", text).strip()
+    if not text:
+        text = ("> ⚠️ 模型出稿失败，以下是逐条原文照录，需人工整理；"
+                "系统不会把这份当成整理稿交付。\n\n" + str(src)[:60000])
+        watcher.feishu_push(f"{s['id']} 归档出稿失败，已改为原文照录，请人工整理")
+    fn = intake_router.archive_filename(doc_kind, s.get("source_file", ""))
+    if filename_suffix:
+        stem, ext = os.path.splitext(fn)
+        fn = f"{stem}_{filename_suffix}{ext}"
+    path = intake_router.write_archive_doc(
+        out_dir, fn, s.get("title", "归档稿"), text, doc_kind,
+        s.get("source_file", ""), s["id"], segment_note)
+    return path
+
+
+def _dispatch_table_text(items):
+    """「待分流条目」人可读表格（按事拆：事 + 名下待办）。"""
+    tbl = ["## 待分流条目", "",
+           "| 编号 | 事 | 建议去向 | 名下待办 | 原文出处 |",
+           "| --- | --- | --- | --- | --- |"]
+    for x in items:
+        todos = "；".join(str(t) for t in (x.get("todos") or [])) or "—"
+        tbl.append("| {no} | {t} | {r} | {td} | {q} |".format(
+            no=x.get("no", ""), t=str(x.get("title", "")).replace("|", "／"),
+            r=intake_router.ITEM_ROUTE_LABELS.get(x.get("route"), ""),
+            td=todos.replace("|", "／"),
+            q=str(x.get("quote", "")).replace("|", "／")[:80]))
+    return "\n".join(tbl) + "\n"
+
+
+def _run_digest(s, doc_kind, extra=""):
+    """第一步：把素材整理成一份纪要（会议纪要 / 聊天汇总 / 内容总结）。
+
+    这是老黄 2026-11-11 定的顺序：**先出纪要，再分流**。
+    纪要本身就是共同产物——不管后面多少条转需求，老黄读的都是这一份事实稿，
+    而不是转写原文。出稿同时让模型附一份机器可读的条目清单，供分流卡逐条拍板。
+    返回 (纪要路径, 条目列表)。
+    """
+    out_dir = s.get("output_dir") or output_dir_for(s)
+    os.makedirs(out_dir, exist_ok=True)
+    write_material_files(s, out_dir)
+    task, deliverable, acceptance = intake_router.deliverable_spec(doc_kind)
+    src = str(s.get("material", ""))
+    gap = s.get("material_gap") or ""
+    prompt = (f"【逐条原文全文，未经改写】\n{src[:60000]}\n\n"
+              + (f"【素材缺口】{gap}：涉及这些附件的结论一律标"
+                 f"「未核实（附件正文未收到）」，不得凭文件名猜内容。\n" if gap else "")
+              + f"【整理要求】{task}\n【交付形态】{deliverable}\n"
+                f"【保真要求】{acceptance}\n"
+              + (f"【老黄补充】{extra}\n" if extra else ""))
+    with llm_role("writer"):
+        text = (_llm(intake_router.digest_system(doc_kind, with_dispatch=True),
+                     prompt, timeout=900) or "").strip()
+    clean, items = intake_router.parse_dispatch(text)
+    if clean.startswith("```"):
+        clean = re.sub(r"^```[A-Za-z]*\s*", "", clean)
+        clean = re.sub(r"\s*```$", "", clean).strip()
+    if not clean:
+        # 出稿失败也不能丢素材：原文照录 + 明确标注需人工整理
+        clean = ("> ⚠️ 模型出稿失败，以下是逐条原文照录，需人工整理。\n\n" + src[:60000])
+        watcher.feishu_push(f"{s['id']} 纪要继续出稿失败，已改为原文照录，请人工整理")
+    items = items or []
+    # 转需求的子需求要带上游上下文，但不能把整份纪要重复塞进每条子需求
+    s["digest_excerpt"] = clean[:8000]
+    # 纪要正文末尾附一条人可读的清单，老黄在文件里也能看到待分流条目（按事拆）
+    if items:
+        clean = clean.rstrip() + "\n\n" + _dispatch_table_text(items)
+    fn = intake_router.archive_filename(doc_kind, s.get("source_file", ""))
+    path = intake_router.write_archive_doc(
+        out_dir, fn, s.get("title", "内容纪要"), clean, doc_kind,
+        s.get("source_file", ""), s["id"])
+    watcher.log(f"{s['id']} 纪要先出稿完成：{os.path.basename(path)}，"
+                f"待分流条目 {len(items)} 条")
+    return path, items
+
+
+def _task_from_item(s, item, pick):
+    """分流里「落事项」的条目 → 事项管理里的一条（不走出稿流水线）。"""
+    pid = s.get("project_id") or ""
+    pname = project_bridge.name_of(pid) if pid else ""
+    today = datetime.now().date()
+    due = pick.get("due") or ""
+    if not due:
+        due = (today + timedelta(days=7)).isoformat()
+    t = task_bridge.create_from_item(
+        {"title": item.get("title") or pick.get("title") or "未命名事项",
+         "project": pid, "due": due, "assignee": pick.get("who") or "",
+         "source_req": s["id"], "item_no": item.get("no", ""),
+         "quote": item.get("quote", ""),
+         "digest": os.path.basename(str(s.get("digest_path") or "")),
+         "digest_dir": s.get("output_dir") or "",
+         "project_name": pname})
+    return t
+
+
+def _spawn_req_from_item(s, item, pick):
+    """分流里「转需求」的条目 → 子需求，带条目原话和纪要指针，独立走流水线。"""
+    no = item.get("no") or ""
+    todos = item.get("todos") or []
+    lines = [
+        f"【来源】内容纪要 {s['id']} 的条目 {no}",
+        f"【条目】{item.get('title') or pick.get('title') or ''}",
+    ]
+    if item.get("context"):
+        lines.append(f"【这件事的口径/背景】{item['context']}")
+    if todos:
+        lines.append("【名下待办（已同步进事项管理；出方案时是过程步骤，别遗漏）】")
+        lines.extend(f"- {t}" for t in todos)
+    lines += [
+        f"【原文出处】{item.get('quote') or '（纪要未给原文，按条目描述执行）'}",
+        f"【纪要文件】{s.get('digest_path') or ''}",
+        f"【所属项目】{project_bridge.name_of(s.get('project_id')) or '未归属'}",
+        "",
+        "【上游上下文（纪要正文摘录）】",
+        str(s.get("digest_excerpt") or "")[:6000],
+    ]
+    body = "\n".join(lines)
+    child = new_session(
+        f"{os.path.splitext(os.path.basename(str(s.get('source_file') or '素材')))[0]}"
+        f"｜条目{no}.md",
+        body, async_round=True, skip_intake=True,
+        parent_id=s["id"], segment_range=f"条目 {no}",
+        project_id=s.get("project_id") or "")
+    child["child_label"] = f"{no} · {str(item.get('title') or '')[:40]}"
+    if pick.get("who"):
+        child["assignment"] = pick["who"]
+    _save(child)
+    watcher.log(f"{s['id']} 条目 {no} 转需求 → {child['id']}")
+    return child
+
+
+def apply_dispatch(req_id, picks, source="workbench"):
+    """第二步：老黄在纪要上逐条拍板 —— 只归档 / 落事项 / 转需求。
+
+    这是「同一份素材里，哪些事项要升级」的唯一入口。归档条目不产生任何动作，
+    落事项的进事项管理，转需求的才进需求流水线（追问→评审→派活→批阅）。
+    """
+    s = _load(req_id)
+    if not s.get("dispatch_pending"):
+        raise ValueError("这条素材当前没有待分流的纪要，刷新工作台即可")
+    clean = intake_router.validate_dispatch(picks)
+    items = {str(x.get("no")): x for x in (s.get("digest_items") or [])}
+    arch, tasks, children, rows = [], [], [], []
+    for p in clean:
+        it = items.get(p["no"]) or {"no": p["no"], "title": p.get("title", ""),
+                                    "quote": p.get("quote", "")}
+        row = {"no": p["no"], "route": p["route"],
+               "title": it.get("title") or p.get("title") or "",
+               "who": p.get("who") or "", "ref": "", "at": _now()}
+        todos = it.get("todos") or []
+        if p["route"] == "archive":
+            # 只归档＝整条（含名下待办）留档不动，不派活不落事项
+            arch.append(p["no"])
+        elif p["route"] == "task":
+            # 落事项：名下待办各建一条事项；没有待办才用主条目建一条
+            made = []
+            if todos:
+                for i, td in enumerate(todos, 1):
+                    sub = {"no": f"{p['no']}.{i}", "title": td,
+                           "quote": f"{it.get('quote') or ''}｜所属要：{it.get('title') or ''}"}
+                    made.append(_task_from_item(s, sub, p)["id"])
+            else:
+                made = [_task_from_item(s, it, p)["id"]]
+            tasks.extend(made)
+            row["ref"] = "、".join(made)
+        else:
+            c = _spawn_req_from_item(s, it, p)
+            children.append(c["id"])
+            row["ref"] = c["id"]
+            # 名下待办同步进事项管理（开会/检索这类过程事，需求流水线不会代劳）
+            for i, td in enumerate(todos, 1):
+                sub = {"no": f"{p['no']}.{i}", "title": td,
+                       "quote": f"{it.get('quote') or ''}｜所属要：{it.get('title') or ''}"}
+                tasks.append(_task_from_item(s, sub, p)["id"])
+        rows.append(row)
+    s["dispatch_pending"] = False
+    s["dispatch_result"] = rows
+    s["dispatch_at"] = _now()
+    s["status"] = "done"
+    s["output_files"] = [os.path.basename(str(s.get("digest_path") or ""))]
+    # 纪要末尾追加分流结果，文件本身就是最终档案，不用去翻会话
+    try:
+        with open(str(s.get("digest_path") or ""), "a", encoding="utf-8") as f:
+            f.write("\n\n## 分流结果（老黄拍板）\n\n")
+            f.write(f"> 拍板时间：{_now()}｜来源：{source}\n\n")
+            f.write("| 编号 | 条目 | 去向 | 关联 |\n| --- | --- | --- | --- |\n")
+            for r in rows:
+                f.write("| {no} | {t} | {r} | {ref} |\n".format(
+                    no=r["no"], t=str(r["title"]).replace("|", "／"),
+                    r=intake_router.ITEM_ROUTE_LABELS.get(r["route"], r["route"]),
+                    ref=r["ref"] or "—"))
+    except Exception as e:
+        watcher.log(f"{req_id} 分流结果追加失败：{e}")
+    _save(s)
+    _finalize_dispatch_card(s, rows, arch, tasks, children)
+    watcher.log(f"{req_id} 分流完成：归档 {len(arch)} / 落事项 {len(tasks)} / "
+                f"转需求 {len(children)}")
+    watcher.feishu_push(
+        f"{req_id} 纪要已逐条分流：\n"
+        f"· 只归档 {len(arch)} 条（留在纪要里，不派活）\n"
+        f"· 落事项 {len(tasks)} 条{'：' + '、'.join(tasks) if tasks else ''}\n"
+        f"· 转需求 {len(children)} 条{'：' + '、'.join(children) if children else ''}\n"
+        f"纪要全文：{s.get('digest_path')}")
+    return s
+
+
+def rebuild_dispatch_items(req_id, source="workbench"):
+    """按「按事拆」口径重拆待分流条目（2026-11-11 老黄：一件事不许摊成十条）。
+
+    纪要正文一个字不动，只重出末尾的「待分流条目」清单，并刷新工作台分流卡。
+    """
+    s = _load(req_id)
+    if not s.get("dispatch_pending"):
+        raise ValueError("这条素材当前没有待分流的纪要，刷新工作台即可")
+    path = str(s.get("digest_path") or "")
+    raw = ""
+    if path and os.path.isfile(path):
+        raw = open(path, encoding="utf-8").read()
+    body = re.split(r"\n## 待分流条目\n", raw)[0]
+    body = re.split(r"\n## 分流结果（老黄拍板）\n", body)[0].rstrip()
+    if not body:
+        body = str(s.get("digest_excerpt") or s.get("material") or "")
+    prompt = (f"【纪要正文】\n{body[:60000]}\n\n"
+              "只输出分流清单（机器可读块），不要输出别的。")
+    with llm_role("writer"):
+        text = (_llm(intake_router.rebuild_system(), prompt,
+                     timeout=600) or "").strip()
+    _, items = intake_router.parse_dispatch(text)
+    if not items:
+        raise ValueError("模型没拆出条目，纪要保持原样")
+    s["digest_items"] = items
+    # 纪要末尾的清单段跟着换成新版（正文不动）
+    if path and os.path.isfile(path):
+        try:
+            with open(path, "w", encoding="utf-8", newline="\n") as f:
+                f.write(body + "\n\n" + _dispatch_table_text(items))
+        except Exception as e:
+            watcher.log(f"{req_id} 重拆后清单写回失败：{e}")
+    _save(s)
+    _sync_workbench(s, "req_dispatch")
+    watcher.log(f"{req_id} 待分流条目已按「按事拆」重拆：{len(items)} 条")
+    watcher.feishu_push(
+        f"{req_id} 分流条目已重新归并成 {len(items)} 件事（纪要正文没动）：\n{path}\n"
+        "到工作台【待审队列】的分流卡按新条目定去向；"
+        "名下待办会自动进事项管理，只有「只归档」才什么都不动。")
+    return s
+
+
+def _finalize_dispatch_card(s, rows, arch, tasks, children):
+    """分流卡进「已完成」：带纪要文件、分流结果、落下去的事项/需求编号。"""
+    try:
+        d = _read_pending_raw()
+        for x in d.get("items", []):
+            if x.get("id") != s["id"]:
+                continue
+            x["status"] = "archived"
+            x["review"] = {"action": "dispatched", "at": _now(),
+                           "note": (f"纪要分流：归档 {len(arch)} / 落事项 {len(tasks)} / "
+                                    f"转需求 {len(children)}"),
+                           "source": "intake"}
+            x["output_dir"] = s.get("output_dir")
+            x["output_files"] = [os.path.basename(str(s.get("digest_path") or ""))]
+            x["doc_kind"] = s.get("doc_kind") or ""
+            x["dispatch_result"] = rows
+            x["dispatch_counts"] = {"archive": len(arch), "task": len(tasks),
+                                    "req": len(children)}
+            x["task_ids"] = tasks
+            x["child_reqs"] = children
+            break
+        _write_pending_raw(d)
+    except Exception as e:
+        watcher.log(f"{s['id']} 分流卡同步失败：{e}")
+
+
+def _finalize_intake_card(s, files, note):
+    """归档留存的卡直接进「已完成」：带产出目录和文件，能在已完成页打开。"""
+    try:
+        d = _read_pending_raw()
+        for x in d.get("items", []):
+            if x.get("id") != s["id"]:
+                continue
+            x["status"] = "archived"
+            x["review"] = {"action": "archived", "at": _now(), "note": note,
+                           "source": "intake"}
+            x["output_dir"] = s.get("output_dir")
+            x["output_files"] = files
+            x["doc_kind"] = s.get("doc_kind") or ""
+            x["intake_decided"] = s.get("intake_decision") or None
+            break
+        _write_pending_raw(d)
+    except Exception as e:
+        watcher.log(f"{s['id']} 归档卡同步失败：{e}")
+
+
+def _spawn_child_req(parent, seg, source="intake"):
+    """混合处置里「转为需求」的那一段 → 子需求，parent_id 指回主素材。"""
+    rid = parent["id"] + "-S" + str(seg["idx"])
+    body = intake_router.segment_text(seg, parent.get("material", ""))
+    child = new_session(
+        f"{parent.get('source_file', '')}｜片段{seg['idx']}（{seg.get('span', '')}）",
+        body, async_round=True, skip_intake=True,
+        parent_id=parent["id"], segment_range=str(seg.get("span", "")),
+        project_id=parent.get("project_id") or "")
+    # new_session 自己生成 REQ-时间戳 编号；这里补上可读的父子关系，编号保持不变
+    child["child_label"] = f"S{seg['idx']} · {seg.get('summary', '')[:40]}"
+    _save(child)
+    watcher.log(f"{parent['id']} 混合分片 → 子需求 {child['id']}（{seg.get('span', '')}）")
+    return child
+
+
+def auto_digest(req_id, doc_kind="", extra="", source="auto"):
+    """自动出纪要 → 推分流卡。2026-11-12 老黄：进门判定免了，人只在分流卡出场。
+
+    new_session 收到素材直接走这里；出稿失败兜底留「重试出纪要」确认卡，
+    素材不丢。返回会话。
+    """
+    s = _load(req_id)
+    if s.get("dispatch_pending") and s.get("digest_path"):
+        raise ValueError("这条素材的纪要已经出了，到分流卡定去向即可")
+    # 同一份素材只允许一路出稿在跑（worker 补跑/重试都可能进来）；
+    # 超 20 分钟没出成才允许下一路接手。
+    ra = s.get("digest_running_ts") or 0
+    try:
+        ra = float(ra)
+    except (TypeError, ValueError):
+        ra = 0
+    if ra and time.time() - ra < 20 * 60 and source == "auto":
+        watcher.log(f"{req_id} 出纪要已在进行中，跳过重复启动")
+        return s
+    if not doc_kind:
+        doc_kind = ((s.get("intake_suggest") or {}).get("doc_kind")
+                    or intake_router.default_doc_kind(
+                        s.get("source_file", ""), s.get("material", "")))
+    s["intake_pending"] = False
+    s["intake_error"] = ""
+    s["status"] = "analyzing"
+    s["dispatch_pending"] = True
+    s["route"] = "digest"
+    s["doc_kind"] = doc_kind
+    s["intake_decision"] = {"route": "digest", "doc_kind": doc_kind,
+                            "note": extra or "", "segments": [],
+                            "auto": "自动出纪要（进门判定已取消）",
+                            "at": _now(), "source": source}
+    s["digest_running_ts"] = time.time()
+    s.setdefault("history", []).append(
+        ["u", f"{_now()} {source} 出纪要（{intake_router.DOC_KIND_LABELS.get(doc_kind, doc_kind)}）"])
+    _save(s)
+    watcher.log(f"{req_id} 开始出纪要（{doc_kind}），出完推分流卡")
+    try:
+        path, items = _run_digest(s, doc_kind, extra=extra)
+    except Exception as e:
+        # 兜底：留一张「重试出纪要」确认卡，素材没丢、老黄能一键再点
+        s["digest_running_ts"] = 0
+        s["dispatch_pending"] = False
+        s["intake_pending"] = True
+        s["intake_error"] = f"纪要出稿失败：{e}"
+        _save(s)
+        _sync_workbench(s, "req_intake")
+        watcher.feishu_push(f"{req_id} 自动出纪要失败：{e}（素材未丢，工作台可一键重试）")
+        return s
+    s["digest_running_ts"] = 0
+    s["digest_path"] = path
+    s["digest_items"] = items
+    s["output_dir"] = s.get("output_dir") or output_dir_for(s)
+    s["output_files"] = [os.path.basename(path)]
+    s["digest_at"] = _now()
+    _save(s)
+    _sync_workbench(s, "req_dispatch")
+    watcher.feishu_push(
+        f"{req_id} 纪要出来了，共 {len(items)} 条待分流：\n{path}\n"
+        "到工作台【待审队列】最上面的分流卡逐条选去向；"
+        "选「只归档」的不派活，选「落事项」的进事项管理，"
+        "选「转需求」的才进追问/评审/派活。")
+    return s
+
+
+def apply_intake(req_id, decision, source="workbench"):
+    """确认/重试出纪要（旧「进门判定」入口）。2026-11-12 起进门免判定。
+
+    素材进门默认自动出纪要；本入口只剩两个用途：
+      1. 出稿失败后，老黄在兜底确认卡上点「重试出纪要」（可换出稿形态）；
+      2. 飞书简码「REQ-xxx 进门判定」手动补触发、补口径。
+    任何 route 都并回「先出纪要」——整份归档/转需求/按段处置的旁路早已取消，
+    去向一律等分流卡逐条定。
+    """
+    s = _load(req_id)
+    if s.get("dispatch_pending") and s.get("digest_path"):
+        raise ValueError("这条素材的纪要已经出了，到分流卡定去向即可")
+    d = intake_router.validate_decision(decision)
+    if d["route"] != "digest":
+        watcher.log(f"{req_id} 旧判定「{d['route']}」旁路已取消，一律改为「先出纪要」")
+    if d["note"]:
+        s["review_note"] = d["note"]
+        _save(s)
+    return auto_digest(req_id, doc_kind=d["doc_kind"], extra=d["note"],
+                       source=source)
+
+
+def reintake_as_digest(req_id, doc_kind="", source="workbench"):
+    """把已走进追问/评审的会话拉回铁律主路：先出纪要 → 分流卡逐条定去向。
+
+    2026-11-11 17:2x 老黄点名 REQ-20261111-143550 / 105509 转回纪要路线重跑。
+    只回退「处理路线」：历史问答保留，追问卡就地销掉，素材原样进纪要。
+    """
+    s = _load(req_id)
+    if s.get("status") in ("done", "rejected", "manual"):
+        raise ValueError(f"{req_id} 已是终态「{s.get('status')}」，不能转回纪要路线")
+    if not doc_kind:
+        doc_kind = intake_router.default_doc_kind(
+            s.get("source_file", ""), s.get("material", ""))
+    s["intake_pending"] = False
+    s["dispatch_pending"] = False
+    s["questions"] = []
+    # 强制重出纪要：旧纪要/旧分流状态清掉，不让「纪要已出」护栏挡住重跑
+    s.pop("digest_path", None)
+    s.pop("digest_items", None)
+    s.pop("digest_running_ts", None)
+    _mark_ask_answered(req_id, "[转回纪要路线] 停止追问，改先出纪要再分流", source)
+    _save(s)
+    watcher.log(f"{req_id} 转回纪要路线重跑（doc_kind={doc_kind}）")
+    return auto_digest(req_id, doc_kind=doc_kind, source=source)
+
+
+def apply_exec_answer(req_id, text, source="workbench"):
+    """执行追问的回答到达 → 从中断处继续出稿，不回到需求分析。"""
+    s = _load(req_id)
+    out_dir = s.get("output_dir") or output_dir_for(s)
+    if not s.get("exec_ask_at"):
+        raise ValueError("这条需求当前没有待回答的执行追问")
+    exec_ask.save_answer(out_dir, text)
+    answer = exec_ask.consume_answer(out_dir)
+    s.setdefault("history", []).append(["u", f"{_now()} {source} 执行追问回答：{answer}"])
+    s["exec_ask_at"] = ""
+    s["ask_source"] = "req"
+    _save(s)
+    _mark_ask_answered(req_id, answer, source)
+    watcher.log(f"{req_id} 执行追问已回答，继续出稿")
+    # 内置出稿带回答重跑；外部 CLI 的追问本版不启用，不会走到这里
+    note = (f"【上一轮执行追问的回答】{answer}\n"
+            "请据此完成产出；回答里没覆盖的部分仍按最保守口径标「未核实」。")
+    try:
+        run_workbuddy_exec(s, redo_note=note)
+    except Exception as e:
+        watcher.log(f"{req_id} 带回答续跑失败：{e}")
+    return self_review(s)
+
+
 def apply_answer(req_id, answer_text, source="claw", background=False, route="",
                  attachments=None):
-    """老黄的回答到达 → 记入历史 → 销掉追问卡 → 按他判定的类型分流。
+    """老黄的回答到达 → 记入历史 → 销掉追问卡 → 继续分析。
 
-    2026-11-07 老黄明确纠正：不是「别问了直接出纪要」，而是**拿不准的都要问**，
-    由他判这份素材是「提取需求 / 出纪要 / 出总结 / 直接归档 / 其它」。
-    route 来自工作台的结构化选择；飞书群里用自然语言说类型时走严格短语识别兜底。
+    2026-11-11 17:1x 铁律后追问只收答案，不再在追问里改「素材怎么处理」——
+    处理方式在进门（先出纪要）和分流卡（归档/事项/转需求）已经定过，
+    每轮追问重复选类型、最后一轮覆盖的旧机制已删除。
     attachments：工作台回答里贴的图片/上传的文件（17:37 老黄第 7 条）。
-    2026-11-08 老黄：最终的素材处理方式以最后一轮的提交为准——每轮提交都覆盖
-    last_answer_route 并按本轮 route 分流（中途改判出纪要/归档立即生效），
-    不是沿用第一轮的判定；每轮各选了什么记在 ask_history 供卡片展示。
     """
     s = _load(req_id)
     # 状态守卫：只有追问/分析环节才接受回答。
@@ -1082,8 +1682,7 @@ def apply_answer(req_id, answer_text, source="claw", background=False, route="",
             f"如需批阅请发「{req_id} 批阅意见：…」")
         watcher.log(f"{req_id} 回答被状态守卫拦截（status={s.get('status')}）")
         return s
-    route = ((route or "").strip()
-             or material_brief.detect_route_from_text(answer_text))
+    route = (route or "").strip()
     # 工作台回答里贴的图片 / 上传的文件：落盘、读正文、追加进会话素材，
     # 下一轮分析就能真的读到，不是只留个文件名（老黄 17:37 第 7 条）。
     att_note = ""
@@ -1096,28 +1695,17 @@ def apply_answer(req_id, answer_text, source="claw", background=False, route="",
     # 老黄 17:14：回答完追问立刻冒出一张待审卡会懵，卡片必须能自证来路。
     s["answer_count"] = int(s.get("answer_count") or 0) + 1
     s["last_answer_at"] = _now()
-    s["last_answer_route"] = route or "extract"
+    s["last_answer_route"] = route
     s["last_answer_round"] = int(s.get("round") or 1)
     s["last_answer_source"] = source
-    # 17:37 老黄：第 2/3 轮要能翻上一轮问答与上次选的类型，改了要看得见
-    rec = record_answer(s, answer_text, route, source)
-    if route in ("minutes", "summary"):
-        return _answer_as_deliverable(s, answer_text, route, source)
-    if route == "archive":
-        return _answer_as_archive(s, answer_text, source)
-    # extract / other / 没判类型：原逻辑，继续把拿不准的问清楚
+    record_answer(s, answer_text, route, source)
+    # 铁律后无按类型改道：一切回答都继续把拿不准的问清楚
     s["history"].append(["u", f"{_now()} {source}：{answer_text}"])
     s["status"] = "analyzing"
     _save(s)
     _mark_ask_answered(req_id, answer_text, source)
     # 群只同步状态，不要求老黄再回一遍
     tail = ""
-    if rec.get("route_changed"):
-        old_label = material_brief.ROUTE_LABELS.get(rec.get("route_prev"),
-                                                    rec.get("route_prev") or "未选")
-        new_label = material_brief.ROUTE_LABELS.get(rec.get("route"),
-                                                    rec.get("route") or "未选")
-        tail += f"处理类型由「{old_label}」变更为「{new_label}」，已按本轮选择执行。"
     if att_note:
         tail += f"补充附件已入库：{att_note[:90]}。"
     if source == "workbench":
@@ -1134,95 +1722,15 @@ def apply_answer(req_id, answer_text, source="claw", background=False, route="",
     return _run_round(s)
 
 
-def _answer_as_deliverable(s, text, route, source):
-    """老黄判定「只要一份会议纪要 / 内容总结」→ 不再追问，直接出需求确认卡。
-
-    四要素由系统按原文事实构造（不编造内容），交付物按老黄判的类型写死；
-    仍需他在工作台点一次「确认」才开工，不跳过需求确认这道关。
-    """
-    label = material_brief.ROUTE_LABELS.get(route, route)
-    b = s.get("material_brief") or material_brief.brief_for_session(s)
-    extra = (text or "").strip()
-    # 文本只是「只要一份会议纪要」这类类型表述时，不重复拼进交付物
-    if len(extra) <= 24 and material_brief.detect_route_from_text(extra):
-        extra = ""
-    if route == "minutes":
-        # 老黄 2026-11-07 16:47 定的纪要硬规格：三块缺一不可，写进需求确认卡让他先过目
-        deliverable = meeting_minutes.deliverable_spec(extra[:160] if extra else "")
-        task = meeting_minutes.task_spec()
-        acceptance = meeting_minutes.acceptance_spec()
-        s["minutes_spec"] = meeting_minutes.SPEC_VERSION
-    else:
-        deliverable = b.get("suggest_deliverable") or "一份内容总结"
-        if extra:
-            deliverable += f"；老黄补充：{extra[:160]}"
-        task = ("按逐条原文整理，保留结论、讨论点、待办与分歧；"
-                "不添加原文没有的信息；转写不清或存疑处标「未核实」并给出原文位置。")
-        acceptance = ("每条内容都能回溯到原文（带时间戳/出处）；人名、数字、时间以原文为准；"
-                      "存疑处明确标注，不擅自推断；没读到的附件内容不得写成已读。")
-    s["history"].append(
-        ["u", f"{_now()} {source}：判定「{label}」" + (f"。{extra}" if extra else "")])
-    s["questions"] = []
-    s["status"] = "ready"
-    s["route"] = route
-    s["draft"] = {
-        "背景": (f"素材来源：{s.get('source_file', '')}（{b.get('kind', '')}，"
-                 f"共 {b.get('material_len', 0)} 字"
-                 + (f"，{b['span']}" if b.get("span") else "") + "）。"
-                 f"老黄判定为「{label}」，不提取待办需求，只按逐条原文整理。"),
-        "要做的事": task,
-        "交付物": deliverable,
-        "验收标准": acceptance,
-    }
-    if s.get("material_gap"):
-        s["draft"]["素材缺口"] = s["material_gap"]
-    _save(s)
-    _mark_ask_answered(s["id"], f"[{label}] {extra}", source)
-    watcher.log(f"{s['id']} 老黄判定「{label}」，已生成需求确认卡，停止追问")
-    watcher.feishu_push(
-        f"{s['id']} 你判定「{label}」，不再追问，已按现有原文生成需求确认卡"
-        f"（交付物：{deliverable[:70]}）。这张卡由你刚才的回答生成，"
-        "在智能工作台【待审队列】，你点确认后才开工。")
-    _sync_workbench(s, "req_review")
-    return s
-
-
-def _answer_as_archive(s, text, source):
-    """老黄判定「直接归档、不用做」→ 销卡、留档、不生成任何产出。"""
-    label = material_brief.ROUTE_LABELS["archive"]
-    s["history"].append(
-        ["u", f"{_now()} {source}：判定「{label}」" + (f"。{text}" if text else "")])
-    s["questions"] = []
-    s["status"] = "done"
-    s["route"] = "archive"
-    _save(s)
-    try:
-        d = _read_pending_raw()
-        changed = False
-        for x in d.get("items", []):
-            if (x.get("id") == s["id"] and x.get("status") == "pending"
-                    and x.get("kind") == "req_ask"):
-                x["status"] = "archived"
-                x["answered_at"] = _now()
-                x["answer"] = text
-                x["answer_source"] = source
-                x["route"] = "archive"
-                x["review"] = {"action": "archived", "at": _now(),
-                               "note": text, "source": source}
-                changed = True
-        if changed:
-            _write_pending_raw(d)
-    except Exception as e:
-        watcher.log(f"{s['id']} 归档销卡失败：{e}")
-    watcher.log(f"{s['id']} 老黄判定「{label}」，已归档，不生成产出")
-    watcher.feishu_push(f"{s['id']} 你判定「{label}」，已从待办移除并留档，不会生成产出。")
-    return s
-
-
 # ---------- 阶段2/3：评审 + 分工 + 交付包 ----------
 
-def apply_review(req_id, verdict, assignment=None, note="", executor="codex"):
-    """评审指令到达：verdict=通过/驳回；assignment=self 或 同事名"""
+def apply_review(req_id, verdict, assignment=None, note="", executor="codex",
+                 project_id=""):
+    """评审指令到达：verdict=通过/驳回；assignment=self 或 同事名。
+
+    2026-11-11 C2：同一 id 的项目归属在评审这一刻拍板，会话 / 卡片 / 自动事项三处同写。
+    群里没带项目就留空，回工作台一键补，不阻塞流程（老黄明确要求）。
+    """
     s = _load(req_id)
     if verdict == "驳回":
         s["status"] = "rejected"
@@ -1233,13 +1741,25 @@ def apply_review(req_id, verdict, assignment=None, note="", executor="codex"):
         return s
     s["status"] = "approved"
     s["assignment"] = assignment or "未指定"
+    # 项目归属：工作台传 project_id；飞书群里「归 GEO」这类写法转为名字再解析。
+    # 名字不存在时不擅自新建项目（项目主数据要干净），留空让老黄回工作台一键补。
+    pid, pname = project_bridge.assign_session(s, project_id)
+    if not pid and not project_id and note:
+        guessed = project_bridge.from_feishu(note)
+        if guessed:
+            pid, pname = project_bridge.assign_session(s, guessed)
     if note:
         s["review_note"] = note
         s.setdefault("history", []).append(["u", f"{_now()} 工作台评审补充：{note}"])
         watcher.log(f"{req_id} 评审补充：{note[:80]}")
     _save(s)
+    _patch_pending(req_id, {"project_id": pid,
+                            "project_name": pname or project_bridge.display(s),
+                            "assignee": task_bridge.assignee_of(s)})
     _close_workbench(s, "approved",
-                     f"分工：{s['assignment']}" + (f"；补充：{note}" if note else ""))
+                     f"分工：{s['assignment']}"
+                     + (f"｜项目：{pname}" if pname else "｜项目：未归属，可在已完成页补")
+                     + (f"；补充：{note}" if note else ""))
     # 分工四分类：ai|codex|dsh|workbuddy=派AI执行 / self|manual=老黄人工做（不派AI） / 其他=同事交付包
     # 2026-11-08 老黄：codex/dsh 之外加「让 AI 做（workbuddy）」，workbuddy=内置模型直接出稿。
     # assignment 直接点名执行器时以它为准；assignment=="ai" 时看 executor 参数（飞书「ai|dsh」带的）
@@ -1421,13 +1941,196 @@ DELIVERY_SHAPE = (
     "第一条必须就是那份 `★先看我_一页纸验收导读.md`。\n"
 )
 
+# 2026-11-10 老黄：批阅意见不是「补丁」，是需求变更。
+# REQ-20261107-154627 已连说三遍「一个 Excel 表格就行了」，产出仍是整套 Agent 系统，
+# 自批阅也照旧标准的 5 条逐条挑毛病。根因：意见只追加在旧需求后面，旧「交付物/验收标准」
+# 继续生效，评审员打分口径没换。这里把「意见改需求」做成一次显式的需求变更：
+# 旧交付物/旧验收标准整条作废 → 执行 prompt 与自批阅口径同步换成新版 → 旧标准判的问题清掉。
+FORMAT_LABELS = {
+    "xlsx": "一份 Excel 表格（.xlsx，单个文件）",
+    "docx": "一份 Word 文档（.docx，单个文件）",
+    "pptx": "一份 PPT（.pptx，单个文件）",
+    "html": "一个能双击打开的 HTML 文件",
+    "md": "一份 Markdown 文档（.md，单个文件）",
+}
+FORMAT_EXTS = {
+    "xlsx": (".xlsx", ".xls", ".csv"),
+    "docx": (".docx", ".doc"),
+    "pptx": (".pptx",),
+    "html": (".html", ".htm"),
+    "md": (".md",),
+}
+# 顺序有意义：xlsx 先于 docx（「Excel 表格」里也含「表格」）
+_FORMAT_PATTERNS = [
+    ("xlsx", r"(xlsx|xls|excel|电子表格|表格)"),
+    ("pptx", r"(pptx|ppt|幻灯片|演示文稿)"),
+    ("docx", r"(docx|word)"),
+    ("html", r"(html|网页)"),
+    ("md", r"(markdown|\.md|\bmd\b|一页纸|纪要)"),
+]
+_NEG_WORDS = r"(不要|别给|别|不用|不需要|不是|而非|而不是|别再|无需)"
+# 「重新出一份」「你搞这么复杂」是执行指令/情绪，不是需求内容
+_OPINION_NOISE = re.compile(
+    r"((直接|让|用|叫)\s*)?(codex|dsh|workbuddy|ai)\s*(重新|再|重)?\s*(出|做|跑|写)"
+    r"|重新出(一份|一遍)|再出(一份|一遍)|重做|你搞(得)?(这么|太)复杂|搞复杂了")
+DELIVERY_SHAPE_SINGLE = (
+    "\n【交付形态·硬性要求｜老黄已明确只要一种文件】\n"
+    "1. 产出目录里只放这一份主交付：{label}。别再铺 md 报告、一页纸导读、"
+    "报告/证据/技术附件之类分层目录——他要的是一个文件，不是一套工程。\n"
+    "2. 不附代码、脚本、测试日志、截图；执行记录写进 `_执行日志.txt`"
+    "（下划线开头，不算交付，也不会被列成验收文档）。\n"
+    "3. 文件里必须有实际内容：不留空 sheet、占位行、「待补充」当完成。\n"
+)
+
+
+def _negated_before(text, idx):
+    """同一句（小句）里，形态词前面有没有「不要/别/不用」这类否定。
+
+    「不用表格，写份纪要」：表格被否定，纪要没有——所以只能看本小句，不能看整段。
+    """
+    seg = re.split(r"[，。；！？,;!?\n]", text[:idx])[-1]
+    return bool(re.search(_NEG_WORDS, seg[-8:]))
+
+
+def detect_deliver_format(text):
+    """从批阅意见里认「他要的到底是什么文件」。认不出返回 ""。
+
+    「不要给我一堆文档」这类否定句里的形态不算数，否则会把「别给 md」认成要 md。
+    """
+    t = (text or "").lower()
+    if not t.strip():
+        return ""
+    for fmt, pat in _FORMAT_PATTERNS:
+        for m in re.finditer(pat, t):
+            if _negated_before(t, m.start()):
+                continue
+            return fmt
+    return ""
+
+
+# 只讲形态、不含内容的小句（「一个Excel表格就行了」），不进「要做的事」
+_FORMAT_ONLY = re.compile(
+    r"^(就|只)?(要|需要|用|给|做)?(一|1)?(个|份|张)?\s*"
+    r"(excel|xlsx|xls|表格|word|docx|ppt|pptx|html|md|markdown|文档|纪要|幻灯片)"
+    r"\s*(表格|文档|文件)?\s*(就)?(行|好|可以|够)(了|啦)?[。！!]?$")
+# 「我实际上，更希望看到的是……」这类口头铺垫去掉，只留需求内容
+_OPINION_LEAD = re.compile(
+    r"^(我(实际上|其实|觉得|认为)?[，,]?)?((更|最)?(希望|想|需要)(看到|要|得到)?的?(是|就是)?)")
+
+
+def _opinion_core(text):
+    """批阅意见去掉执行指令/情绪/口头铺垫后的需求内容，用于重写「要做的事」。"""
+    segs = re.split(r"[。！？\n;；]", text or "")
+    keep = []
+    for x in segs:
+        x = (x or "").strip(" ，,、")
+        if not x or _OPINION_NOISE.search(x) or _FORMAT_ONLY.match(x):
+            continue
+        x = _OPINION_LEAD.sub("", x).strip(" ，,、")
+        if x:
+            keep.append(x)
+    out = "；".join(keep)
+    return out[:300]
+
+
+def _accept_text(fmt, content):
+    return (
+        f"1. 交付形态：必须真的产出一个 {FORMAT_EXTS[fmt][0]} 文件，且只有这一份主交付；"
+        "不得再用 md 报告、代码目录或整套系统冒充交付。\n"
+        f"2. 内容范围（按老黄最新批阅意见，此前验收标准整条作废）：{content}；\n"
+        "3. 表内每一条结论都能在原始素材里找到出处，不编造、不凭常识推测；\n"
+        "4. 不留空壳：空 sheet、占位行、「待补充」不算完成；缺什么照实写。"
+    )
+
+
+def rewrite_spec_by_opinion(s, opinion):
+    """批阅意见若改变交付形态/范围 → 重写需求稿，返回变更说明；纯修正返回 ""。
+
+    同时清掉「按旧验收标准」判出来的历轮问题，否则下一轮又会被拉回旧标准。
+    """
+    text = (opinion or "").strip()
+    if not text:
+        return ""
+    fmt = detect_deliver_format(text)
+    if not fmt:
+        return ""
+    d0 = dict(s.get("draft") or {})
+    if not d0:
+        return ""
+    content = _opinion_core(text) or d0.get("要做的事", "")
+    label = FORMAT_LABELS[fmt]
+    prev_fmt = s.get("deliver_format") or ""
+    ver = int(s.get("draft_version") or 1) + 1
+    new = {
+        "背景": d0.get("背景", ""),
+        "要做的事": content,
+        "交付物": f"{label}；内容：{content}",
+        "验收标准": _accept_text(fmt, content),
+    }
+    if d0.get("素材缺口"):
+        new["素材缺口"] = d0["素材缺口"]
+    s.setdefault("draft_history", []).append({
+        "at": _now(), "version": int(s.get("draft_version") or 1),
+        "reason": "批阅意见变更需求", "opinion": text[:500], "draft": d0})
+    s["draft"] = new
+    s["draft_version"] = ver
+    s["deliver_format"] = fmt
+    s["spec_override"] = {"at": _now(), "version": ver, "format": fmt, "label": label,
+                          "opinion": text[:500], "content": content,
+                          "prev_format": prev_fmt}
+    # 保真类问题（没读原文、编出处）仍然有效，只清「按验收标准」判的那几条
+    s["review_issues_log"] = [x for x in (s.get("review_issues_log") or [])
+                              if "验收标准" not in str(x) and "交付形态" not in str(x)]
+    s["review_note"] = ""
+    return f"第{ver}版：交付形态改为{label}，旧交付物与旧验收标准全部作废"
+
+
+def spec_change_block(s):
+    """执行/评审 prompt 开头的需求变更说明；没变更返回 ""。"""
+    o = s.get("spec_override") or {}
+    if not o:
+        return ""
+    return ("\n【需求已按老黄批阅意见变更｜本块是最新且唯一有效的口径】\n"
+            f"- 变更时间：{o.get('at', '')}（第{o.get('version', '')}版）\n"
+            f"- 老黄原话：{o.get('opinion', '')}\n"
+            f"- 交付形态：{o.get('label', '')}，只交这一份，别的都不算交付。\n"
+            "- 他此前那份需求稿里的「交付物」「验收标准」已整条作废；"
+            "再按旧标准补交系统/文档/代码，一律判不合格。\n"
+            "- 本块与下文旧描述冲突时，以本块为准。\n")
+
+
+def deliver_format_issue(s, out_dir):
+    """交付形态机器校验：要求 xlsx 却只有 md/代码 → 直接判不合格，不靠评审员自由裁量。"""
+    fmt = s.get("deliver_format") or ""
+    if not fmt:
+        return ""
+    exts = FORMAT_EXTS.get(fmt) or ()
+    for root, dirs, fs in os.walk(out_dir):
+        dirs[:] = [d for d in dirs
+                   if d not in OUTPUT_JUNK_DIRS and not d.startswith("_")]
+        for f in fs:
+            if f.startswith("_"):
+                continue
+            if os.path.splitext(f)[1].lower() in exts:
+                return ""
+    return (f"交付形态不符：老黄批阅意见要求{FORMAT_LABELS.get(fmt, fmt)}，"
+            f"产出目录里没有任何 {exts[0] if exts else fmt} 文件；"
+            "旧标准下交的文档/代码不能算交付。")
+
 
 def build_exec_prompt(s):
     d = s.get("draft") or {}
     extra = (s.get("review_note") or "").strip()
     gap = s.get("material_gap") or material_gap(s.get("material", ""))
+    # 需求变更后交付形态定死了，就不能再要求一页纸导读+分层目录（那本身就是多文件）
+    o = s.get("spec_override") or {}
+    shape = (DELIVERY_SHAPE_SINGLE.format(
+                 label=o.get("label") or FORMAT_LABELS.get(s.get("deliver_format"), ""))
+             if o else DELIVERY_SHAPE)
     prompt = (
-        "【第一步·必做】先用工具读当前目录的 `_原始素材.md`，那是老黄发来的逐条原文全文"
+        spec_change_block(s)
+        + artifact_scope_block(s)
+        + "【第一步·必做】先用工具读当前目录的 `_原始素材.md`，那是老黄发来的逐条原文全文"
         "（未经改写）。必须逐条读完再动手；下面的需求稿只是索引，严禁只凭摘述推断，"
         "更不许写「仅据摘述整理」「未核对原始聊天」「未读取PDF正文」这类免责声明。\n"
         + (f"【素材缺口】{gap}\n"
@@ -1436,7 +2139,7 @@ def build_exec_prompt(s):
         + f"\n背景：{d.get('背景', '')}\n任务：{d.get('要做的事', '')}\n"
           f"交付物：{d.get('交付物', '')}\n验收标准：{d.get('验收标准', '')}\n"
           f"请在当前目录完成产出。\n"
-        + DELIVERY_SHAPE
+        + shape
         + (f"\n老黄评审补充（务必遵守）：{extra}" if extra else ""))
     # 会议纪要三块硬规格：按会话标记注入，历史已判 minutes 的单子不用改需求稿也生效
     if s.get("route") == "minutes" or s.get("minutes_spec"):
@@ -1484,32 +2187,142 @@ def run_workbuddy_exec(s, redo_note=""):
         material = (s.get("material") or "")[:60000]
     gap = s.get("material_gap") or ""
     extra = (s.get("review_note") or "").strip()
+    fmt = s.get("deliver_format") or ""
     prompt = (
-        "【逐条原文全文（老黄发来的原件，未经改写）】\n" + (material or "（无）")
+        spec_change_block(s)
+        + "【逐条原文全文（老黄发来的原件，未经改写）】\n" + (material or "（无）")
         + (f"\n【素材缺口】{gap}：涉及这些附件的结论一律标"
            f"「未核实（附件正文未收到）」，不得凭文件名猜。\n" if gap else "")
         + f"\n背景：{d.get('背景', '')}\n任务：{d.get('要做的事', '')}\n"
           f"交付物：{d.get('交付物', '')}\n验收标准：{d.get('验收标准', '')}\n"
-        + (f"\n老黄评审补充（务必遵守）：{extra}" if extra else ""))
+        + (f"\n老黄评审补充（务必遵守）：{extra}" if extra else "")
+        + (_XLSX_HINT if fmt == "xlsx" else ""))
     is_minutes = s.get("route") == "minutes" or bool(s.get("minutes_spec"))
     if is_minutes:
         prompt += meeting_minutes.exec_instructions()
     prompt += "\n" + meeting_minutes.FIDELITY_RULES
     if redo_note:
         prompt += f"\n\n上一轮产出被认为不合格，请按下面意见修正后完整重写：\n{redo_note}"
+    # 2026-11-11 执行追问：只有内置出稿能真暂停；外部 codex/dsh 是黑盒，不假装能问。
+    can_ask = (not exec_ask.at_limit(s)) and not s.get("exec_ask_at")
+    system = WORKBUDDY_EXEC_SYSTEM + (exec_ask.SYSTEM_SUFFIX if can_ask else "")
     # 写手：Qwen3.8-Max（中文长文稳、输出单价低），与评审员不同家族。
     with llm_role("writer"):
-        text = (_llm(WORKBUDDY_EXEC_SYSTEM, prompt, timeout=600) or "").strip()
+        text = (_llm(system, prompt, timeout=600) or "").strip()
     if text.startswith("```"):
         text = re.sub(r"^```[A-Za-z]*\s*", "", text)
         text = re.sub(r"\s*```$", "", text).strip()
+    if can_ask:
+        q, rest = exec_ask.extract_question(text)
+        if q:
+            no = exec_ask.round_no(s)
+            snap = exec_ask.context_snapshot(s, no)
+            exec_ask.write_question(out_dir, q, snap)
+            s["exec_ask_at"] = snap["at"]
+            s["exec_ask_round"] = no
+            s["exec_question"] = q
+            s["ask_source"] = "exec"
+            s["status"] = "executing"
+            _save(s)
+            _sync_workbench(s, "req_ask")
+            watcher.log(f"{s['id']} 执行追问第 {no} 轮，等待老黄回答：{q[:80]}")
+            watcher.feishu_push(
+                f"【执行追问·第 {no}/{exec_ask.MAX_EXEC_ASKS} 轮】{s['id']} "
+                f"{s.get('title', '')}\n"
+                f"AI 写到一半卡住了，需要你拍板：{q}\n"
+                f"回「{s['id']} 执行回答：…」，或到工作台【追问队列】点这张卡回答。\n"
+                f"（{exec_ask.TIMEOUT_MIN} 分钟没答会按最保守口径继续，产出里标「未核实」）")
+            # 不写交付物、不跑自批阅；回答到达后由 apply_exec_answer 从这里续跑
+            return
+        text = rest
     name = "会议纪要.md" if is_minutes else "交付物.md"
+    sheets = []
+    if fmt == "xlsx" and not is_minutes:
+        # 要 Excel 就不能再落一个 .md 当交付；原始 markdown 存成下划线文件留档
+        xlsx = "交付物.xlsx"
+        sheets = md_tables_to_xlsx(text, os.path.join(out_dir, xlsx))
+        if sheets:
+            name = xlsx
+            with open(os.path.join(out_dir, "_原始出稿.md"), "w", encoding="utf-8") as f:
+                f.write(text + "\n")
     with open(os.path.join(out_dir, name), "w", encoding="utf-8") as f:
-        f.write(text + "\n")
+        if not name.endswith(".xlsx"):
+            f.write(text + "\n")
     with open(os.path.join(out_dir, "_执行日志.txt"), "w", encoding="utf-8") as f:
         f.write(f"workbuddy 内置模型直接出稿 → {name}（{len(text)} 字）\n")
+        if sheets:
+            f.write(f"Markdown 表已转 xlsx：{len(sheets)} 个 sheet（{'、'.join(sheets)}）\n")
+        elif fmt and fmt != "md":
+            f.write(f"⚠️ 交付形态要求 {fmt}，但内置出稿只出了 md，自检会判不合格\n")
     watcher.log(f"{s['id']} workbuddy 出稿完成：{name} {len(text)} 字")
 
+
+_XLSX_HINT = (
+    "\n【本次交付形态：Excel 表格】\n"
+    "用 Markdown 表格出稿，一个表对应一个 sheet：第一行是表头，"
+    "每个表前面单独一行写 `## sheet名`。不要把说明文字塞进表格行里。\n"
+)
+
+
+def md_tables_to_xlsx(md, path):
+    """把 Markdown 表格写成 xlsx（xlsxwriter）。返回写入的 sheet 名列表。
+
+    2026-11-10：老黄要「一个 Excel 表格」时，内置出稿只会写 .md，等于又交了个 md。
+    这里直接把模型出的 Markdown 表转成真 xlsx，交付形态才对得上。
+    """
+    try:
+        import xlsxwriter
+    except Exception:
+        return []
+    blocks, cur, title = [], [], "Sheet1"
+    for line in (md or "").splitlines():
+        t = line.strip()
+        if t.startswith("|"):
+            cur.append(t)
+            continue
+        if cur:
+            blocks.append((title, cur))
+            cur = []
+        if t.startswith("##"):
+            title = re.sub(r"^#+\s*", "", t).strip() or title
+    if cur:
+        blocks.append((title, cur))
+    rows_by_sheet = []
+    for name, tb in blocks:
+        rows = []
+        for line in tb:
+            if re.match(r"^\|[\s:\-|]+\|$", line):
+                continue
+            rows.append([c.strip() for c in line.strip("|").split("|")])
+        if rows:
+            rows_by_sheet.append((name[:28] or "Sheet1", rows))
+    if not rows_by_sheet:
+        body = [(x.strip(),) for x in (md or "").splitlines() if x.strip()]
+        if not body:
+            return []
+        rows_by_sheet = [("Sheet1", [list(r) for r in body])]
+    wb = xlsxwriter.Workbook(path)
+    head = wb.add_format({"bold": True, "bg_color": "#F2F2F2", "border": 1})
+    cell = wb.add_format({"text_wrap": True, "valign": "top", "border": 1})
+    names = []
+    used = set()
+    for name, rows in rows_by_sheet:
+        base, i = name, 2
+        while name in used:
+            name = f"{base}{i}"
+            i += 1
+        used.add(name)
+        ws = wb.add_worksheet(name)
+        width = max(len(r) for r in rows)
+        for ci in range(width):
+            ws.set_column(ci, ci, 22)
+        for ri, row in enumerate(rows):
+            for ci, v in enumerate(row):
+                ws.write(ri, ci, v, head if ri == 0 else cell)
+        ws.freeze_panes(1, 0)
+        names.append(name)
+    wb.close()
+    return names
 
 REVIEW_SYSTEM = """你是执行评审员。对照验收标准和【原始素材】检查执行产出是否合格。
 硬性否决项（命中任意一条必须 pass=false，不许放行）：
@@ -1518,7 +2331,13 @@ REVIEW_SYSTEM = """你是执行评审员。对照验收标准和【原始素材�
 - 素材提到 PDF/图片等附件但正文没读到时，产出把附件内容当已知事实写、未标「未核实」；
 - 关键结论在逐条原文里找不到出处，属于凭文件名、标题或常识推测。
 其余按验收标准逐条核对，产出与原文冲突也算不合格。
-只输出JSON：{"pass": true/false, "issues": ["具体问题"], "summary": "一句话"}""" \
+【逐份判定·必须做】产出里每份文件都单独判一次，不要因为某一份不合格就把全部判掉：
+- 合格的 pass=true、issues 留空；不合格的写清这份具体哪里不行（能改的那种说法）；
+- 整单 pass 只有当「每一份都 pass」且没有硬性否决项时才为 true。
+只输出JSON：
+{"pass": true/false,
+ "files": [{"name": "文件名（带子目录就用 a/b.md）", "pass": true/false, "issues": ["这份的问题"]}],
+ "issues": ["整单层面的问题，比如缺应交付的文件"], "summary": "一句话"}""" \
     + "\n" + meeting_minutes.FIDELITY_RULES
 
 
@@ -1559,8 +2378,541 @@ def _push_outputs(s, out_dir):
             watcher.feishu_push_file(p)
 
 
+def xlsx_to_text(path, limit=20000):
+    """把 .xlsx 读成可读文本（每行一条，单元格用 | 分隔），给评审员/核实用。
+
+    2026-11-10：支持「只要一份 Excel」之后，评审员把 xlsx 当二进制读，读出一堆乱码
+    就判「表格正文不可读」，白打回一轮。这里直接解 OOXML：不依赖 openpyxl，
+    兼容 s（共享字符串）/inlineStr（内联字符串）/数字三种单元格，命名空间带不带 x: 都吃。
+    """
+    import zipfile
+    import xml.etree.ElementTree as ET
+
+    def tag(el):
+        return el.tag.split("}")[-1]
+
+    try:
+        z = zipfile.ZipFile(path)
+    except Exception:
+        return ""
+    try:
+        shared = []
+        if "xl/sharedStrings.xml" in z.namelist():
+            root = ET.fromstring(z.read("xl/sharedStrings.xml"))
+            for si in root:
+                if tag(si) != "si":
+                    continue
+                shared.append("".join(t.text or "" for t in si.iter()
+                                      if tag(t) == "t"))
+        wb = ET.fromstring(z.read("xl/workbook.xml"))
+        names = [s.get("name") for s in wb.iter() if tag(s) == "sheet"]
+        out, total = [], 0
+        sheets = sorted(n for n in z.namelist()
+                        if n.startswith("xl/worksheets/sheet") and n.endswith(".xml"))
+        for idx, name in enumerate(sheets):
+            title = names[idx] if idx < len(names) else os.path.basename(name)
+            out.append(f"\n== sheet：{title} ==")
+            total += len(out[-1])
+            root = ET.fromstring(z.read(name))
+            for row in root.iter():
+                if tag(row) != "row":
+                    continue
+                cells = []
+                for c in row:
+                    if tag(c) != "c":
+                        continue
+                    t = c.get("t")
+                    val = ""
+                    for ch in c:
+                        if tag(ch) == "v":
+                            val = (ch.text or "")
+                        elif tag(ch) == "is":
+                            val = "".join(x.text or "" for x in ch.iter()
+                                          if tag(x) == "t")
+                    if t == "s":
+                        try:
+                            val = shared[int(val)]
+                        except Exception:
+                            pass
+                    cells.append((val or "").replace("\n", " ").strip())
+                line = "|".join(cells).strip("|")
+                if not line.strip():
+                    continue
+                if total + len(line) > limit:
+                    out.append("…（表格过长，已截断）")
+                    return "\n".join(out)
+                out.append(line)
+                total += len(line) + 1
+        return "\n".join(out)
+    except Exception:
+        return ""
+
+
+def xlsx_to_sheets(path, max_rows=3000):
+    """把 .xlsx 解成 [(sheet 名, [[单元格, ...], ...]), ...]，纯标准库。
+
+    2026-11-10 老黄：「即便是 Excel 文档，也可以用 HTML 的形式展示出来吧」。
+    工作台里 xlsx 原来只有「文件路径」一行字，点开看不到内容；这里先拿到结构化表格，
+    渲染成网页版就不用装 Excel、也不加 openpyxl 依赖。
+    """
+    import zipfile
+    import xml.etree.ElementTree as ET
+
+    def tag(el):
+        return el.tag.split("}")[-1]
+
+    try:
+        z = zipfile.ZipFile(path)
+    except Exception:
+        return []
+    try:
+        shared = []
+        if "xl/sharedStrings.xml" in z.namelist():
+            root = ET.fromstring(z.read("xl/sharedStrings.xml"))
+            for si in root:
+                if tag(si) != "si":
+                    continue
+                shared.append("".join(t.text or "" for t in si.iter()
+                                      if tag(t) == "t"))
+        wb = ET.fromstring(z.read("xl/workbook.xml"))
+        names = [s.get("name") for s in wb.iter() if tag(s) == "sheet"]
+        sheets = sorted(n for n in z.namelist()
+                        if n.startswith("xl/worksheets/sheet") and n.endswith(".xml"))
+        out = []
+        for idx, name in enumerate(sheets):
+            title = names[idx] if idx < len(names) else os.path.basename(name)
+            root = ET.fromstring(z.read(name))
+            rows, width = [], 0
+            for row in root.iter():
+                if tag(row) != "row":
+                    continue
+                cells = []
+                for c in row:
+                    if tag(c) != "c":
+                        continue
+                    # 空列要占位，否则表格会整列左移、对不上表头
+                    ref = c.get("r") or ""
+                    letters = re.sub(r"[^A-Z]", "", ref.upper())
+                    if letters:
+                        ci = 0
+                        for ch in letters:
+                            ci = ci * 26 + (ord(ch) - 64)
+                        while len(cells) < ci - 1:
+                            cells.append("")
+                    t = c.get("t")
+                    val = ""
+                    for ch in c:
+                        if tag(ch) == "v":
+                            val = (ch.text or "")
+                        elif tag(ch) == "is":
+                            val = "".join(x.text or "" for x in ch.iter()
+                                          if tag(x) == "t")
+                    if t == "s":
+                        try:
+                            val = shared[int(val)]
+                        except Exception:
+                            pass
+                    cells.append((val or "").replace("\r\n", "\n").strip())
+                if not any(x.strip() for x in cells):
+                    continue
+                width = max(width, len(cells))
+                rows.append(cells)
+                if len(rows) >= max_rows:
+                    break
+            for r in rows:
+                while len(r) < width:
+                    r.append("")
+            out.append((title or f"Sheet{idx + 1}", rows))
+        return out
+    except Exception:
+        return []
+
+
+def _sheet_html_escape(v):
+    return (str(v).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+            .replace('"', "&quot;"))
+
+
+def _split_table_head(rows, probe=8):
+    """把 sheet 拆成（表头前的标题/说明行, 表头行及其后数据）。
+
+    2026-11-10：老黄的 Excel 交付常是「A1 大标题 + 一两行说明 + 第 3 行才是表头」，
+    直接拿第一行当表头会渲染出 8 个空列、整张表挤在左边。这里在头 8 行里挑
+    非空单元格最多的那行当表头（并列取最靠前的），其余前言行单独摆到表格上方。
+    """
+    n = min(len(rows), probe)
+    best_i, best_n = 0, -1
+    for i in range(n):
+        c = sum(1 for x in rows[i] if str(x).strip())
+        if c > best_n:
+            best_n, best_i = c, i
+    if best_n < 2:
+        return [], rows
+    return rows[:best_i], rows[best_i:]
+
+
+def xlsx_summary(path):
+    """表格规模（sheet 数 / 数据行数 / 列数），行数不算标题、说明和表头行。
+
+    工作台卡片上要写「约 X 行 × Y 列」，直接数原始 rows 会把标题和说明算进去。
+    """
+    sheets = xlsx_to_sheets(path)
+    rows, cols = 0, 0
+    for _, r in sheets:
+        if not r:
+            continue
+        _, rest = _split_table_head(r)
+        rows += max(0, len(rest) - 1)
+        cols = max(cols, len(rest[0]) if rest else len(r[0]))
+    return len(sheets), rows, cols
+
+
+def xlsx_to_html(path, title="", subtitle=""):
+    """把 .xlsx 渲染成一页自包含 HTML（只用标准库，双击就能看）。
+
+    2026-11-10 老黄：Excel 也应该能直接看，别逼人开 Excel。
+    排版按老黄的硬规则来：单元格长文本自动换行、绝不出现横向滚动条、
+    窄屏（≤860px）自动收字号；表头吸附在顶部，多 sheet 顶部给切换按钮。
+    """
+    sheets = xlsx_to_sheets(path)
+    if not sheets:
+        return ""
+    name = title or os.path.splitext(os.path.basename(path))[0]
+    tabs, panels = [], []
+    for i, (sname, rows) in enumerate(sheets):
+        sid = f"s{i}"
+        tabs.append(f'<button class="tab{" on" if i == 0 else ""}" '
+                    f'data-p="{sid}">{_sheet_html_escape(sname)}</button>')
+        head, body, intro = "", "", ""
+        if rows:
+            pre, rest = _split_table_head(rows)
+            # 表头之前的标题/说明：单独排版，别混进表格里当第一行
+            if pre:
+                lines, first = [], ""
+                for r in pre:
+                    txt = " · ".join(x for x in r if str(x).strip())
+                    if not txt:
+                        continue
+                    if not first and len(txt) <= 40:
+                        first = txt
+                        continue
+                    lines.append(txt)
+                if lines:
+                    intro = "".join(f'<p class="intro">{_sheet_html_escape(t)}</p>'
+                                    for t in lines)
+                if first:
+                    intro = f'<p class="intro lead">{_sheet_html_escape(first)}</p>' + intro
+            rows = rest
+        if rows:
+            hdr = rows[0]
+            head = "<tr>" + "".join(
+                f"<th>{_sheet_html_escape(c) or f'列{ci + 1}'}</th>"
+                for ci, c in enumerate(hdr)) + "</tr>"
+            for n, r in enumerate(rows[1:], start=2):
+                tds = f'<tr><td class="rn">{n - 1}</td>'
+                for ci, c in enumerate(r):
+                    lab = (hdr[ci] if ci < len(hdr) else "") or f"列{ci + 1}"
+                    tds += f'<td data-l="{_sheet_html_escape(lab)}">{_sheet_html_escape(c)}</td>'
+                body += tds + "</tr>"
+        panels.append(
+            f'<section class="panel{" on" if i == 0 else ""}" id="{sid}">'
+            f"{intro}"
+            f'<div class="tbl-wrap"><table><thead>{head}</thead><tbody>{body}</tbody></table></div>'
+            f'<div class="cnt">{len(rows) - 1 if rows else 0} 行 · {len(rows[0]) if rows else 0} 列</div>'
+            f"</section>")
+    sub = (f'<p class="sub">{_sheet_html_escape(subtitle)}</p>' if subtitle else "")
+    return f"""<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{_sheet_html_escape(name)}</title>
+<style>
+:root{{--bd:#e3e6ea;--tx:#1f2328;--tx2:#5b6470;--bg:#f6f7f9;--hd:#eef1f5;--hl:#2f6fed;}}
+*{{box-sizing:border-box}}
+html,body{{margin:0;padding:0;max-width:100%;overflow-x:hidden;background:var(--bg);color:var(--tx);
+ font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei",sans-serif}}
+body{{word-break:break-word;overflow-wrap:anywhere;font-size:14px;line-height:1.6;
+ padding:22px clamp(12px,3vw,32px) 48px}}
+h1{{font-size:19px;margin:0 0 4px;line-height:1.4}}
+.sub{{margin:0 0 14px;color:var(--tx2);font-size:13px}}
+.intro{{margin:0 0 8px;font-size:13px;color:var(--tx2);background:#fff;
+ border:1px dashed var(--bd);border-radius:8px;padding:8px 12px}}
+.intro.lead{{font-size:14.5px;color:var(--tx);font-weight:600;border-style:solid;
+ margin-bottom:10px}}
+.tabs{{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 12px}}
+.tab{{border:1px solid var(--bd);background:#fff;color:var(--tx2);padding:6px 14px;border-radius:8px;
+ font-size:13px;cursor:pointer;font-family:inherit;max-width:100%}}
+.tab.on{{border-color:var(--hl);color:#fff;background:var(--hl)}}
+.panel{{display:none}}
+.panel.on{{display:block}}
+.tbl-wrap{{background:#fff;border:1px solid var(--bd);border-radius:10px;overflow-x:hidden;
+ overflow-y:auto;max-height:76vh}}
+table{{width:100%;table-layout:auto;border-collapse:collapse;font-size:13px}}
+thead th{{position:sticky;top:0;z-index:2;background:var(--hd);text-align:left;font-weight:600;
+ padding:9px 10px;border-bottom:1px solid var(--bd);white-space:normal}}
+tbody td{{padding:9px 10px;border-bottom:1px solid #f0f2f5;vertical-align:top;
+ white-space:normal;word-break:break-word;overflow-wrap:anywhere}}
+tbody tr:nth-child(even){{background:#fafbfc}}
+td.rn{{color:#9aa3ad;font-size:12px;width:38px;text-align:right;padding-right:8px}}
+.cnt{{color:var(--tx2);font-size:12px;margin-top:8px}}
+@media(max-width:860px){{body{{font-size:13px;padding:14px 10px 32px}}
+ table{{font-size:12px}}thead th,tbody td{{padding:7px 7px}}}}
+/* 窄屏（手机/分栏）：表格改成「一列一条记录」的卡片式，比把 9 列压成 30px 好读得多 */
+@media(max-width:700px){{
+ .tbl-wrap{{max-height:none;background:transparent;border:0;overflow:visible}}
+ table,tbody,tr,td{{display:block;width:auto}}
+ thead{{position:absolute;left:-9999px}}
+ tbody tr{{background:#fff!important;border:1px solid var(--bd);border-radius:10px;
+  margin:0 0 10px;padding:8px 0}}
+ tbody td{{border:0;padding:5px 12px 5px 104px;position:relative;min-height:26px}}
+ tbody td:before{{content:attr(data-l);position:absolute;left:12px;top:5px;width:86px;
+  color:var(--tx2);font-size:12px;line-height:1.5}}
+ td.rn{{display:none}}
+}}
+@media print{{.tabs{{display:none}}.panel{{display:block!important}}
+ .tbl-wrap{{max-height:none;border:0}}thead th{{position:static}}}}
+</style></head><body>
+<h1>{_sheet_html_escape(name)}</h1>{sub}
+<div class="tabs">{''.join(tabs)}</div>
+{''.join(panels)}
+<script>
+document.querySelectorAll('.tab').forEach(function(b){{
+  b.addEventListener('click',function(){{
+    document.querySelectorAll('.tab').forEach(function(x){{x.classList.remove('on')}});
+    document.querySelectorAll('.panel').forEach(function(x){{x.classList.remove('on')}});
+    b.classList.add('on');
+    var p=document.getElementById(b.dataset.p); if(p) p.classList.add('on');
+  }});
+}});
+</script></body></html>
+"""
+
+
+def export_sheets_preview(out_dir, note=""):
+    """给产出目录里每个 .xlsx 生成 HTML 审阅版，返回 [(xlsx, html)]。
+
+    放在 `_审阅版/` 下：工作台清单会跳过 `_` 开头的目录，交付物仍只有那份 Excel，
+    但老黄想看的时候有一页现成的网页版可以直接打开/转发。
+    """
+    made = []
+    try:
+        names = [f for f in os.listdir(out_dir)
+                 if f.lower().endswith((".xlsx", ".xlsm")) and not f.startswith("_")]
+    except Exception:
+        return made
+    if not names:
+        return made
+    dst = os.path.join(out_dir, "_审阅版")
+    for f in names:
+        src = os.path.join(out_dir, f)
+        try:
+            html = xlsx_to_html(src, subtitle=note or f"网页版预览 · 原文件 {f}")
+        except Exception:
+            continue
+        if not html:
+            continue
+        try:
+            os.makedirs(dst, exist_ok=True)
+            hp = os.path.join(dst, os.path.splitext(f)[0] + ".html")
+            with open(hp, "w", encoding="utf-8") as fh:
+                fh.write(html)
+            made.append((f, hp))
+        except Exception:
+            continue
+    return made
+
+
+def _is_binary_doc(name):
+    return os.path.splitext(name)[1].lower() in (
+        ".xlsx", ".xls", ".docx", ".doc", ".pptx", ".ppt", ".zip",
+        ".png", ".jpg", ".jpeg", ".pdf")
+
+
+# ---------- 产物级评审（2026-11-10 老黄） ----------
+# 老黄：一个需求里常常有好几个产物，有的能过、有的过不了。整单判「不合格」
+# 会把已经合格的那几份一起打回重写——白折腾，还容易越改越差。
+# 所以把判定落到每份文件上：过了的当场冻结，重做只碰没过的那些。
+ARTIFACT_DOC_EXT = (".md", ".txt", ".docx", ".doc", ".xlsx", ".xlsm",
+                    ".pptx", ".ppt", ".pdf", ".html", ".htm", ".csv")
+
+
+def artifact_files(out_dir, limit=40):
+    """需要逐份验收的产物（人读文档）。代码、脚本、日志不算一份「产物」。"""
+    got = []
+    if not out_dir or not os.path.isdir(out_dir):
+        return got
+    for root, dirs, fs in os.walk(out_dir):
+        dirs[:] = [d for d in dirs
+                   if d not in OUTPUT_JUNK_DIRS and not d.startswith("_")]
+        for f in sorted(fs):
+            if f.startswith("_"):
+                continue
+            if os.path.splitext(f)[1].lower() not in ARTIFACT_DOC_EXT:
+                continue
+            p = os.path.join(root, f)
+            got.append(os.path.relpath(p, out_dir).replace("\\", "/"))
+        if len(got) >= limit:
+            break
+    return got[:limit]
+
+
+def _sha1(p):
+    """产物快照指纹：重做后拿它判断「已通过的那份有没有被顺手改坏」。"""
+    import hashlib
+    h = hashlib.sha1()
+    try:
+        with open(p, "rb") as fh:
+            for chunk in iter(lambda: fh.read(65536), b""):
+                h.update(chunk)
+    except OSError:
+        return ""
+    return h.hexdigest()
+
+
+def artifact_review_list(s):
+    """当前会话的逐份判定结果，按产物名索引。"""
+    return {x.get("name"): x for x in (s.get("artifact_review") or [])
+            if isinstance(x, dict) and x.get("name")}
+
+
+def failed_artifacts(s):
+    """自检判不合格的产物名（按目录里实际存在过滤，防止文件已改名）。"""
+    out_dir = output_dir_for(s)
+    alive = set(artifact_files(out_dir))
+    return [n for n, x in artifact_review_list(s).items()
+            if not x.get("pass") and (not alive or n in alive)]
+
+
+def passed_artifacts(s):
+    return [n for n, x in artifact_review_list(s).items() if x.get("pass")]
+
+
+def freeze_passed(s, out_dir):
+    """把已通过的产物存一份快照（`_已通过/`），重做时用它兜底。"""
+    rev = artifact_review_list(s)
+    frozen = dict(s.get("artifact_frozen") or {})
+    for name, x in rev.items():
+        if not x.get("pass"):
+            continue
+        src = os.path.join(out_dir, name.replace("/", os.sep))
+        if not os.path.isfile(src):
+            continue
+        dst = os.path.join(out_dir, "_已通过", name.replace("/", os.sep))
+        try:
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            shutil.copy2(src, dst)
+            frozen[name] = {"sha1": _sha1(dst), "size": os.path.getsize(dst),
+                            "at": _now()}
+        except OSError:
+            continue
+    if frozen:
+        s["artifact_frozen"] = frozen
+    return frozen
+
+
+def restore_frozen(s, out_dir):
+    """重做完再查一遍：已通过的产物被改过/删了，就用快照还原。
+
+    外部执行器（Codex/DSH）是整目录干活，让它「别动其它文件」只是口头约束；
+    真正兜底靠这一步——好的那几份不能被拖着一起重写坏。
+    """
+    frozen = s.get("artifact_frozen") or {}
+    fixed = []
+    for name, meta in frozen.items():
+        dst = os.path.join(out_dir, "_已通过", name.replace("/", os.sep))
+        cur = os.path.join(out_dir, name.replace("/", os.sep))
+        if not os.path.isfile(dst):
+            continue
+        if os.path.isfile(cur) and _sha1(cur) == meta.get("sha1"):
+            continue
+        try:
+            os.makedirs(os.path.dirname(cur), exist_ok=True)
+            shutil.copy2(dst, cur)
+            fixed.append(name)
+        except OSError:
+            continue
+    return fixed
+
+
+def artifact_scope_block(s):
+    """给执行器的硬范围：哪些已经过了不许动，这次只许重做哪几份。"""
+    rev = artifact_review_list(s)
+    scope = [n for n in (s.get("redo_scope") or []) if n]
+    passed = [n for n, x in rev.items() if x.get("pass")]
+    if not passed and not scope:
+        return ""
+    out = ["【产物级批阅·硬性范围】"]
+    if passed:
+        out.append("下面这些产物已经通过验收：原样保留，不许重写、不许删、不许改名。")
+        out += [f"- {n}" for n in passed]
+    if scope:
+        out.append("本次只重做下面这些产物，其余文件一律保持现状：")
+        for n in scope:
+            why = "；".join((rev.get(n) or {}).get("issues") or [])[:160]
+            out.append(f"- {n}" + (f"：{why}" if why else ""))
+        out.append("不要为了让它们过而重写别的文件；已通过的文件会被快照校验，改了等于白改。")
+    return "\n".join(out) + "\n\n"
+
+
+def merge_artifact_review(s, per, out_dir):
+    """把评审员的逐份判定并进会话；已冻结且文件没变过的，沿用「通过」。
+
+    评审员每轮口味会有抖动，同一份没改过的文件被翻案会让老黄莫名其妙；
+    只有文件真的变了（或原本就没过）才采信本轮结论。
+    """
+    frozen = s.get("artifact_frozen") or {}
+    now = _now()
+    rnd = int(s.get("self_review_round") or 0)
+    merged = {}
+    for x in per or []:
+        name = str(x.get("name") or "").strip().replace("\\", "/")
+        if not name:
+            continue
+        cur_p = os.path.join(out_dir, name.replace("/", os.sep))
+        meta = frozen.get(name) or {}
+        unchanged = bool(meta) and os.path.isfile(cur_p) and _sha1(cur_p) == meta.get("sha1")
+        if unchanged:
+            merged[name] = {"name": name, "pass": True, "issues": [],
+                            "at": now, "round": rnd, "kept": True}
+            continue
+        okk = bool(x.get("pass"))
+        merged[name] = {"name": name, "pass": okk,
+                        "issues": [str(i).strip() for i in (x.get("issues") or [])
+                                   if str(i).strip()][:6],
+                        "at": now, "round": rnd}
+    if merged:
+        s["artifact_review"] = list(merged.values())
+    return merged
+
+
+def scope_from_opinion(s, text):
+    """批阅意见里点名了某几份产物 → 本次只重做这几份。
+
+    老黄常在飞书里直接说「第二份规划太空」「总览里那个数字不对」。
+    点名了哪份就只返工哪份，别把没提到的也一起重写。
+    """
+    text = text or ""
+    if len(text) < 2:
+        return []
+    out_dir = output_dir_for(s)
+    names = list(artifact_review_list(s)) or artifact_files(out_dir)
+    if len(names) < 2:
+        return []
+    hit = []
+    for n in names:
+        stem = os.path.splitext(os.path.basename(n))[0]
+        if (n and n in text) or (stem and len(stem) >= 2 and stem in text):
+            hit.append(n)
+    # 全被点名等于整单重做，没必要限定范围
+    return hit if 0 < len(hit) < len(names) else []
+
+
 def self_review(s):
     """自批阅：评审 LLM 按验收标准打分，不达标打回重做（上限3轮）"""
+    # 2026-11-11：正在等执行追问的回答，没出稿就不评审，避免把半成品判不合格
+    # 或把单子推回需求分析。回答到达由 apply_exec_answer 续跑并重新调用这里。
+    if s.get("exec_ask_at"):
+        watcher.log(f"{s['id']} 执行追问待回答，暂不自批阅")
+        return s
     s["status"] = "self_review"
     s["self_review_round"] += 1
     _save(s)
@@ -1570,16 +2922,33 @@ def self_review(s):
     except Exception:
         pass
     out_dir = s["output_dir"]
+    # 2026-11-10 老黄：Excel 也要能直接看。产出里只要有 xlsx，就顺手生成一份
+    # 网页版（放 `_审阅版/`，不进交付清单），工作台和飞书都能直接打开看。
+    try:
+        for xf, hp in export_sheets_preview(out_dir, note=f"{s['id']} · {s.get('title', '')}"):
+            watcher.log(f"{s['id']} 已生成表格网页版：{os.path.basename(hp)}")
+    except Exception as e:
+        watcher.log(f"{s['id']} 表格网页版生成失败（不影响交付）：{e}")
 
     def _collect():
         got = []
         for root, dirs, fs in os.walk(out_dir):
-            dirs[:] = [d for d in dirs if d not in OUTPUT_JUNK_DIRS]
+            dirs[:] = [d for d in dirs
+                       if d not in OUTPUT_JUNK_DIRS and not d.startswith("_")]
             for f in fs:
                 if f.startswith("_"):
                     continue
                 p = os.path.join(root, f)
                 try:
+                    if f.lower().endswith(".xlsx"):
+                        # 表格类交付要解成文本给评审员看，不能喂二进制（会读成乱码）
+                        body = xlsx_to_text(p) or "（表格解析为空）"
+                        got.append(f"== {f} ==\n{body[:8000]}")
+                        continue
+                    if _is_binary_doc(f):
+                        got.append(f"== {f} ==\n（二进制文件 {os.path.splitext(f)[1]}，"
+                                   f"{os.path.getsize(p)} 字节，正文未在此展开）")
+                        continue
                     got.append(f"== {f} ==\n" + open(p, encoding="utf-8",
                                                      errors="replace").read()[:4000])
                 except Exception:
@@ -1631,7 +3000,8 @@ def self_review(s):
         if not os.path.isfile(main):
             cands = []
             for root, dirs, fs in os.walk(out_dir):
-                dirs[:] = [d for d in dirs if d not in OUTPUT_JUNK_DIRS]
+                dirs[:] = [d for d in dirs
+                           if d not in OUTPUT_JUNK_DIRS and not d.startswith("_")]
                 for f in fs:
                     if f.startswith("_"):
                         continue
@@ -1657,10 +3027,20 @@ def self_review(s):
         hard_issues = meeting_minutes.lint(full_text, src_len=src_len)
         if hard_issues:
             watcher.log(f"{s['id']} 纪要结构预检不达标：{'；'.join(hard_issues)[:120]}")
+    # 2026-11-10：交付形态机器校验——老黄说了要 Excel，目录里没有 xlsx 就是不合格，
+    # 不让评审员按旧标准「系统跑起来了」放行。
+    fmt_issue = deliver_format_issue(s, out_dir)
+    if fmt_issue:
+        hard_issues = list(hard_issues) + [fmt_issue]
     system = REVIEW_SYSTEM + (meeting_minutes.review_checks() if is_minutes else "")
     user = (f"【需求】{s['title']}\n【验收标准】{d.get('验收标准', '')}\n"
             + (f"【原始素材·用于核对每一条结论的出处】\n{raw}\n" if raw else "")
             + f"【执行产出】\n" + ("\n".join(files) or "（无产出文件）"))
+    if s.get("spec_override"):
+        user += ("\n\n【本轮验收口径·已按老黄批阅意见变更】"
+                 f"第{(s.get('spec_override') or {}).get('version')}版，"
+                 f"只认 {FORMAT_LABELS.get(s.get('deliver_format'), s.get('deliver_format'))}；"
+                 "此前验收标准作废，不得再按旧标准（覆盖全流程/系统能跑/演示获认可）判合格。")
     # 2026-11-10：历轮被判问题带进本轮，逼着逐条复查旧毛病。
     # 但明确「已修正的别再判」，否则评审员照抄旧 issues 会形成打回死循环。
     prev_issues = list(s.get("review_issues_log") or [])
@@ -1680,9 +3060,29 @@ def self_review(s):
         _save(s)
         _sync_workbench(s, "approval", _output_names(out_dir))
         return s
+    # 2026-11-10 老黄：一份需求多份产物时，要能「这份过、那份不过」。
+    # 逐份判定落库；已冻结且文件没变过的，沿用「通过」，避免评审员换口味翻案。
+    per = [x for x in (j.get("files") or [])
+           if isinstance(x, dict) and x.get("name")]
+    merged = merge_artifact_review(s, per, out_dir)
+    failed = [n for n, x in merged.items() if not x.get("pass")]
+    if merged:
+        if failed:
+            file_issues = [f"{n}：{i}" for n in failed
+                           for i in ((merged[n] or {}).get("issues") or [])]
+            j["issues"] = file_issues + list(j.get("issues") or [])
+        j["pass"] = (not failed) and not hard_issues
     if hard_issues:
         j["pass"] = False
         j["issues"] = hard_issues + list(j.get("issues") or [])
+    # 只重做没通过的那几份；已通过的当场冻结（重做后按快照兜底还原）
+    if failed:
+        s["redo_scope"] = failed
+        freeze_passed(s, out_dir)
+        watcher.log(f"{s['id']} 逐份判定：通过 {len(merged) - len(failed)} 份、"
+                    f"未通过 {len(failed)} 份（{', '.join(failed)[:80]}）")
+    else:
+        s.pop("redo_scope", None)
     if j.get("pass") or s["self_review_round"] >= MAX_SELF_REVIEW:
         s["status"] = "待批阅"
         _save(s)
@@ -1719,6 +3119,21 @@ def self_review(s):
     use_wb = (s.get("executor") == "workbuddy" or s.get("workbuddy_fallback")
               or not _exec_cmd(build_exec_prompt(s), s.get("executor", "codex")))
     if use_wb:
+        # 内置出稿是「整篇重写」，做不了「只改某几份」。要改的那份已经通过了，
+        # 硬重写只会把好的覆盖掉（还会被快照还原，来回死循环）→ 直接转人工。
+        tgt = ("会议纪要.md" if is_minutes
+               else ("交付物.xlsx" if s.get("deliver_format") == "xlsx" else "交付物.md"))
+        if tgt in set(passed_artifacts(s)):
+            s.pop("redo_scope", None)
+            s["status"] = "待批阅"
+            _save(s)
+            watcher.feishu_push(
+                f"⚠️ {s['id']} 自检只卡在个别文件上，但内置出稿只能整篇重写，"
+                f"会覆盖已通过的 {tgt}。已转人工：请在工作台只勾未通过的那些重做，"
+                f"或指定用 Codex 重做。")
+            _sync_workbench(s, "approval", _output_names(out_dir))
+            watcher.log(f"{s['id']} 内置出稿无法局部重做（{tgt} 已通过），转人工")
+            return s
         try:
             run_workbuddy_exec(s, redo_note=all_issues)
             with open(os.path.join(out_dir, f"_执行日志_round{s['self_review_round']}.txt"),
@@ -1726,6 +3141,9 @@ def self_review(s):
                 f.write("workbuddy 带问题重写（外部 CLI 不可用或已兜底）\n")
         except Exception as e:
             watcher.log(f"{s['id']} workbuddy 重做失败：{e}")
+        back = restore_frozen(s, out_dir)
+        if back:
+            watcher.log(f"{s['id']} 重做动了已通过的产物，已按快照还原：{', '.join(back)[:100]}")
         return self_review(s)
     prompt = (build_exec_prompt(s)
               + "\n\n【历轮被判问题·请逐条修正，别只改最后一轮】\n" + all_issues
@@ -1741,6 +3159,9 @@ def self_review(s):
             f.write((r.stdout or "") + "\n" + (r.stderr or ""))
     except Exception as e:
         watcher.log(f"{s['id']} 重做失败：{e}")
+    back = restore_frozen(s, out_dir)
+    if back:
+        watcher.log(f"{s['id']} 重做动了已通过的产物，已按快照还原：{', '.join(back)[:100]}")
     return self_review(s)
 
 
@@ -1780,7 +3201,10 @@ def _verify_docs(out_dir, limit=26000):
     for root, dirs, names in os.walk(out_dir):
         dirs[:] = [d for d in dirs if not d.startswith("_") and d not in OUTPUT_JUNK_DIRS]
         for f in names:
-            if f.startswith("_") or not f.lower().endswith((".md", ".txt")):
+            if f.startswith("_"):
+                continue
+            low_f = f.lower()
+            if not low_f.endswith((".md", ".txt", ".xlsx")):
                 continue
             rel = os.path.relpath(os.path.join(root, f), out_dir).replace("\\", "/")
             low = rel.lower()
@@ -1807,7 +3231,10 @@ def _verify_docs(out_dir, limit=26000):
         if room <= 0:
             break
         try:
-            t = open(p, encoding="utf-8", errors="replace").read()
+            if p.lower().endswith(".xlsx"):
+                t = xlsx_to_text(p, limit=room) or ""
+            else:
+                t = open(p, encoding="utf-8", errors="replace").read()
         except OSError:
             continue
         if not t.strip():
@@ -1892,11 +3319,40 @@ def verify_detail(req_id, question, source="workbench"):
     return rec
 
 
-def apply_feedback(req_id, opinion, final_ok=False):
+def apply_feedback(req_id, opinion, final_ok=False, only_failed=False):
     """批阅意见到达：final_ok=True → 完成；否则带意见后台重做。
-    意见里含终止意图（自己做完了/不用做了/归档）→ 直接归档，不重做"""
+    意见里含终止意图（自己做完了/不用做了/归档）→ 直接归档，不重做。
+
+    only_failed=True（老黄 2026-11-10）：只重做自检没通过的那几份，已通过的冻结保留。
+    """
     s = _load(req_id)
     text = (opinion or "").strip()
+    scope = []
+    if only_failed and not final_ok:
+        scope = failed_artifacts(s)
+        if scope:
+            out_dir = output_dir_for(s)
+            os.makedirs(out_dir, exist_ok=True)
+            # 冻结已通过的：重做后若被改动，按快照还原
+            freeze_passed(s, out_dir)
+            s["redo_scope"] = scope
+            text = text or ("只重做这几份未通过的产物，已通过的原样保留："
+                            + "、".join(scope))
+            watcher.log(f"{req_id} 产物级重做，范围：{', '.join(scope)[:120]}")
+    elif text and not final_ok:
+        # 飞书里直接点名某几份（「第二份规划太空」）→ 只返工点到的那些
+        named = scope_from_opinion(s, text)
+        if named:
+            out_dir = output_dir_for(s)
+            os.makedirs(out_dir, exist_ok=True)
+            # 点名的记为「要重做」，其余保持原状（已通过的照旧冻结保护）
+            for x in (s.get("artifact_review") or []):
+                if x.get("name") in named:
+                    x["pass"] = False
+            freeze_passed(s, out_dir)
+            s["redo_scope"] = named
+            scope = named
+            watcher.log(f"{req_id} 意见点名了 {', '.join(named)}，只重做这几份")
     if not final_ok and re.search(
             r"((我|自己|本人).{0,3}已?经?(做完|完成|交付)了?|不用(给?AI)?做了|不需要.{0,6}做了|归档吧|归档$|到此为止|取消(这个|该)?需求)",
             text):
@@ -1905,19 +3361,49 @@ def apply_feedback(req_id, opinion, final_ok=False):
     if final_ok:
         s["status"] = "done"
         _save(s)
-        _close_workbench(s, "approved", "批阅通过")
-        watcher.feishu_push(f"{req_id} {s['title']} 批阅通过，状态已变更：已完成")
+        # 2026-11-11 C2：接回 register_from_draft 那座断桥。批阅通过 = 需求跑完，
+        # 自动落一条事项作为「落地跟进」的起点；同 id 幂等，可一键撤销。
+        # 事项写失败绝不能把批阅通过卡住，只记日志。
+        task_note = ""
+        try:
+            t, msg = task_bridge.create_from_req(s)
+            if t:
+                task_note = (f"；已自动登记事项「{t['title'][:24]}」"
+                             f"（截止 {t.get('due') or '未设'}，可在事项卡撤销）")
+                _patch_pending(req_id, {"auto_task_id": t["id"],
+                                        "auto_task_due": t.get("due", "")})
+                watcher.log(f"{req_id} 批阅通过自动落事项 {t['id']}：{msg}")
+            else:
+                watcher.log(f"{req_id} 自动落事项未执行：{msg}")
+        except Exception as e:
+            watcher.log(f"{req_id} 自动落事项失败（不影响批阅）：{e}")
+        _close_workbench(s, "approved", "批阅通过" + task_note)
+        watcher.feishu_push(
+            f"{req_id} {s['title']} 批阅通过，状态已变更：已完成{task_note}")
         return s
     s["history"].append(["u", f"批阅意见：{opinion}"])
     s["self_review_round"] = 0
     s["status"] = "executing"
     s["redo_opinion"] = text
     s["redo_at"] = _now()
+    # 2026-11-10 老黄：批阅意见改的是需求本身（「一个 Excel 表格就行了」），
+    # 就当需求变更：重写交付物/验收标准，旧标准作废。不能只当补丁贴在旧需求后面，
+    # 否则执行器和评审员都会回到旧验收标准（REQ-20261107-154627 连栽三次）。
+    change_note = rewrite_spec_by_opinion(s, text)
+    if change_note:
+        watcher.log(f"{req_id} 批阅意见升级为需求变更：{change_note}")
     # 2026-11-09 老黄：意见里点名「用 Codex 重做」必须真的换执行器。
     # 以前这句话只进 prompt，executor 沿用旧值，DSH 做的还是 DSH 做。
     old_exec = executor_of(s) or "codex"
     target, snippet = parse_redo_executor(text)
     switch_note = ""
+    # 要求的是 xlsx/pptx 这类二进制交付，内置出稿只能出 md/xlsx（xlsx 有转换器，
+    # pptx/docx 没有）；没点名的前提下优先换到能出文件的 CLI，别又交一份 md。
+    if (not target and (s.get("deliver_format") in ("pptx", "docx", "html"))
+            and (s.get("executor") == "workbuddy" or s.get("workbuddy_fallback"))
+            and executor_available("codex")):
+        target = "codex"
+        snippet = f"交付形态要求 {s.get('deliver_format')}"
     if target and target != old_exec:
         if executor_available(target):
             s["executor"] = target
@@ -1945,6 +3431,13 @@ def apply_feedback(req_id, opinion, final_ok=False):
     push = f"{req_id} 已收到批阅意见，按意见重做中"
     if switch_note:
         push += f"（{switch_note}）"
+    if scope:
+        keep = passed_artifacts(s)
+        push += (f"｜只重做未通过的 {len(scope)} 份（{'、'.join(scope)[:60]}）"
+                 + (f"，已通过的 {len(keep)} 份原样保留" if keep else ""))
+    if change_note:
+        push += (f"\n这条意见改的是需求本身，已按变更后的口径重做：{change_note}。"
+                 f"\n新交付物：{(s.get('draft') or {}).get('交付物', '')[:120]}")
     watcher.feishu_push(push + "，完成再推送")
     if (s.get("executor") != "workbuddy" and not s.get("workbuddy_fallback")
             and not _exec_cmd(build_exec_prompt(s), s.get("executor", "codex"))):
@@ -1962,10 +3455,17 @@ def _redo_sync(req_id, opinion):
     s = _load(req_id)
     out_dir = output_dir_for(s)
     os.makedirs(out_dir, exist_ok=True)
-    prompt = build_exec_prompt(s) + f"\n\n老黄批阅意见，请按此修正：\n{opinion}"
+    # 2026-11-10：意见已升级为需求变更时，别再把它写成「修正补丁」——
+    # 补丁式措辞会让执行器一边看新口径、一边照旧交付物交货，两头讨好等于没改。
+    if s.get("spec_override"):
+        tail = ("\n\n老黄的原话（已并入开头的最新需求口径，照它做；"
+                "不要按上一版的交付物/验收标准补交任何东西）：\n" + opinion)
+    else:
+        tail = f"\n\n老黄批阅意见，请按此修正：\n{opinion}"
+    prompt = build_exec_prompt(s) + tail
     try:
         if s.get("executor") == "workbuddy" or s.get("workbuddy_fallback"):
-            run_workbuddy_exec(s, redo_note=f"老黄批阅意见，请按此修正：{opinion}")
+            run_workbuddy_exec(s, redo_note=tail.strip())
         else:
             subprocess.run(_exec_cmd(prompt, s.get("executor", "codex")),
                            capture_output=True, text=True, encoding="utf-8",
@@ -1974,5 +3474,8 @@ def _redo_sync(req_id, opinion):
                                creationflags=0x08000000)
     except Exception as e:
         watcher.log(f"{req_id} 按意见重做失败：{e}")
+    back = restore_frozen(s, out_dir)
+    if back:
+        watcher.log(f"{req_id} 重做动了已通过的产物，已按快照还原：{', '.join(back)[:100]}")
     self_review(s)
 
