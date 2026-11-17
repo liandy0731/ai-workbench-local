@@ -6,6 +6,8 @@
   "deepseek_api_key": "",
   "kimi_api_key": "",
   "kimi_api_url": "",
+  "custom_api_url": "",
+  "custom_api_key": "",
   "volcengine_asr_key": "",
   "volcengine_asr_app_id": "",
   "volcengine_asr_access_key": "",

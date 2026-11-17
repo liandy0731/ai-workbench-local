@@ -1,6 +1,6 @@
 # ai-workbench-local
 
-本机运行的「智能工作台」**全量代码快照**。私有仓库。快照时间：2026-11-10。
+本机运行的「智能工作台」**全量代码快照**。私有仓库。快照时间：2026-11-17。
 
 ## 这是什么
 
@@ -56,9 +56,15 @@ ai-workbench-local/
 
 ## 换机器怎么跑
 
-1. **装依赖**：Python 3.11+（本机是 3.13），`pip install -r requirements.txt`。OCR / PDF / 飞书相关包按需装，import 失败只影响对应功能。
+1. **建独立 venv 装依赖**（不要装进共用的内置 Python）：
+   ```bash
+   python -m venv C:\Users\<你>\.workbuddy\binaries\python\envs\chaoge-watcher
+   ...\envs\chaoge-watcher\Scripts\python.exe -m pip install -r requirements.txt
+   ...\envs\chaoge-watcher\Scripts\python.exe -c "import watcher, demand_agent, feishu_link, model_router"
+   ```
+   为什么必须隔离：2026-11-16 有人往共用的 `versions\3.13.12` 里装 faster-whisper，把这套依赖清掉了。`watcher.py` 第 37 行 `import requests` 直接失败，而 `pythonw` 没有控制台、traceback 无处输出——日志没有一行异常、不弹窗、端口不监听，整条流水线**静默停摆三天**才被发现。依赖装在专用 venv 里，别的 skill 怎么折腾都碰不到它。
 2. **生成配置**：把 6 个 `*.example.json` 复制成同名正式文件；`pipeline/config.json` 填入自己的模型 key 与飞书凭据。四角色模型路由见 `pipeline/model_router.py`：`deepseek_api_key`（分析员）/ `kimi_api_key`（评审员 K3.1 Pro）分别填两家官方 key（**不走百炼**）；`volcengine_asr_key` 是火山录音转写主路径的新版控制台 API Key（老版用 `volcengine_asr_app_id` + `volcengine_asr_access_key`）；`bailian_api_key` 给 Qwen 写手和转写回退通道；`api_key` 是智谱核实员。`kimi_api_url` 只在用国际站时填。`model_roles` 可逐角色改型号，`asr_provider` 默认 `volcengine`（可切回 `bailian`），`asr_model` 控制百炼回退型号。任一 key 缺失会自动降级并写日志，不会把流水线挂死。
-3. **改路径**（**最容易被忽略的一步**）：代码里写死了本机 Windows 绝对路径，逐项见 `docs/路径配置说明.md`。至少改 `demand_agent.py` 的 `OUTPUT_DIR` / `WORKBENCH_PENDING`、`watcher.py` 的 inbox 与工作台目录、`serve.py` 的流水线目录。`启动心跳.bat` 里有 `pythonw.exe` 的本机路径，找不到会自动回退到系统 `python`，不影响启动。
+3. **改路径**（**最容易被忽略的一步**）：代码里写死了本机 Windows 绝对路径，逐项见 `docs/路径配置说明.md`。至少改 `demand_agent.py` 的 `OUTPUT_DIR` / `WORKBENCH_PENDING`、`watcher.py` 的 inbox 与工作台目录、`serve.py` 的流水线目录。`启动心跳.bat` 里的 `PYW` 指向上面那个专用 venv 的 `pythonw.exe`（本机路径），venv 不存在时会自动回退到系统 `python`。
 4. **起服务**：
 
 ```bash
@@ -98,6 +104,10 @@ python test_model_router.py --live          # 额外用真 key 给四角色各�
 
 ## 快照对应的版本
 
-对应 2026-11-10 生产版本，含 11-09 的 7 轮优化（批阅重做销卡、验收导读只留 1 份必读、新增「核实细节」中间动作、第⑤页卡「执行中」、标明回答的是哪个 AI、核实结果弹窗、批阅意见点名执行器），11-10 第 8 轮：把「什么叫保真」写成四方共用的【落笔边界】、历轮返工问题累积进下一轮、自检改称预筛、核实助手标明独立模型；以及 11-10 第 9 轮：**四角色国产模型平替**（分析员 DeepSeek V4.1 Flash / 评审员 Kimi K2.6 / 写手 Qwen3.8-Max / 核实员 GLM-5.3-Flash），DeepSeek 与 Kimi 各走官方 key 不经百炼，新增 `model_router.py` 统一管型号、密钥与关思考写法，缺 key 自动降级；录音转写型号改成可配置（默认仍是 `paraformer-v2`，可一行切 `fun-asr`）。以及 11-10 第 10 轮：**录音转写主路径换火山 Seed-ASR 2.0**（百炼 `fun-asr` 留作自动回退）、**评审员升 Kimi K3.1 Pro**（思考关不掉，改 `reasoning_effort=low`）、**DeepSeek 不再复用电竞酒店那份旧 key**、智谱余额不足时的运行时兜底。全套回归 **18 套 933 项全绿**。更细的变更记录在生产目录的交接文档里（未上传）。
+对应 2026-11-17 生产版本（基线为 11-10 生产版本），含 11-09 的 7 轮优化（批阅重做销卡、验收导读只留 1 份必读、新增「核实细节」中间动作、第⑤页卡「执行中」、标明回答的是哪个 AI、核实结果弹窗、批阅意见点名执行器），11-10 第 8 轮：把「什么叫保真」写成四方共用的【落笔边界】、历轮返工问题累积进下一轮、自检改称预筛、核实助手标明独立模型；以及 11-10 第 9 轮：**四角色国产模型平替**（分析员 DeepSeek V4.1 Flash / 评审员 Kimi K2.6 / 写手 Qwen3.8-Max / 核实员 GLM-5.3-Flash），DeepSeek 与 Kimi 各走官方 key 不经百炼，新增 `model_router.py` 统一管型号、密钥与关思考写法，缺 key 自动降级；录音转写型号改成可配置（默认仍是 `paraformer-v2`，可一行切 `fun-asr`）。以及 11-10 第 10 轮：**录音转写主路径换火山 Seed-ASR 2.0**（百炼 `fun-asr` 留作自动回退）、**评审员升 Kimi K3.1 Pro**（思考关不掉，改 `reasoning_effort=low`）、**DeepSeek 不再复用电竞酒店那份旧 key**、智谱余额不足时的运行时兜底。全套回归 **18 套 933 项全绿**。更细的变更记录在生产目录的交接文档里（未上传）。
+
+**11-11 ~ 11-13 补记**：流水线「进门直出纪要」改造落地——进门判定取消（老黄 11-12 拍板，只留 ≤300 字纯派活短路直接进需求分析），一切素材进门自动出纪要再逐条定去向；新增 `builtin_asr.py`（WorkBuddy 内置转写优先，排队超 40 分钟或失败落豆包兜底）、`material_brief.py`、`task_bridge.py` 等模块；`model_router.py` 支持 `custom` 平台（ccSwitch 等 OpenAI 兼容代理接 Claude/GPT，`custom_api_url` + `custom_api_key` 配，缺地址直接报错不乱打门）。
+
+**11-17 补记**：**依赖隔离**——流水线改用专用 venv `envs\chaoge-watcher`，`启动心跳.bat` 与注册表自启项一并切换。原因是 11-16 往共用的 `versions\3.13.12` 装 faster-whisper 把 requests / openai / python-docx / mutagen / lark-oapi / xlsxwriter 清掉了，watcher 启动即死且不留日志，静默停摆三天。详见 `requirements.txt` 顶部说明。
 
 > ✅ 火山转写已在 2026-11-10 用真 key 端到端跑通：`audio.data` 本地 base64 直传被接口接受（官方文档虽只列 `audio.url`），不需要 TOS / IAM AK-SK；2.26MB / 约 2.5 分钟会议 10.7 秒出稿。key 必须是豆包语音新版控制台的 **UUID**，火山方舟的 `ark-` key 会报 `401 Invalid X-Api-Key`。详见 `docs/架构说明.md`。

@@ -1,13 +1,24 @@
 # 本机 Python 3.13 / Windows 11 实测识别到的第三方包
 # 标准库依赖（json / re / threading / http.server 等）无需安装
+#
+# ⚠️ 2026-11-17 事故记：依赖必须装进**流水线专用 venv**，不要装进共用的
+#    ...\.workbuddy\binaries\python\versions\3.13.12。11-16 往那个公用环境装
+#    faster-whisper 时把这套依赖清掉了，watcher.py 第 37 行 import requests 直接
+#    失败；pythonw 无控制台，traceback 无处输出，日志里一行异常都没有，流水线
+#    静默停摆三天才发现。隔离做法见 README「换机器怎么跑」第 1 步。
 
-requests                  # HTTP 调用模型与飞书接口
+requests                  # HTTP 调用模型与飞书接口（watcher.py 顶部直接 import，缺了必死）
+openai                    # 走 OpenAI 兼容协议的模型（含 model_router 的 custom 平台）
 lark-oapi                 # 飞书长连接，仅 feishu_link.py 用
+python-docx               # 纪要/文档落 docx
+mutagen                   # 录音时长与元信息探测
+rapidocr                  # 图片 OCR；旧版包名是 rapidocr-onnxruntime，按本机实际装
 PyMuPDF                   # 读 PDF 正文，import 名 pymupdf / fitz
-rapidocr-onnxruntime      # 图片 OCR，可选；若本机 import 名是 rapidocr，按实际包调整
 pywin32                   # Windows 弹窗提醒，import 名 win32com，仅 Windows 需要
 XlsxWriter                # 台账同步.py 写 Excel 台账
 
 # 备注：
-# - OCR / PDF / 飞书 相关包都是可选功能，缺失不会导致工作台主流程启动失败
+# - OCR / PDF / 飞书 / docx 属功能增强，缺失只影响对应功能；但 requests、lark-oapi
+#   这类在模块顶部 import 的，缺失会让进程启动即退出、且不留任何日志。
 # - 执行器 Codex / DSH 是外部 CLI 程序，不是 pip 包，路径见 docs/路径配置说明.md
+# - 装完自检：python -c "import watcher, demand_agent, feishu_link, model_router"

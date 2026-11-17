@@ -73,6 +73,16 @@ PLATFORMS = {
         "temperature": True,
         "label": "智谱官方",
     },
+    # 2026-11-13 老黄要求预留：ccSwitch 等 OpenAI 兼容代理，接 Claude/GPT 等模型。
+    # 用法：角色 platform 填 "custom"，config.json 填 custom_api_url（完整
+    # /v1/chat/completions 地址）+ custom_api_key。key 缺失自动走既有降级逻辑。
+    "custom": {
+        "url": "",              # 从 config.json 的 custom_api_url 读
+        "key_field": "custom_api_key",
+        "extra": {},
+        "temperature": True,
+        "label": "自定义/OpenAI兼容",
+    },
 }
 
 ROLE_DEFAULTS = {
@@ -188,6 +198,10 @@ def resolve(role, model_override=None, cfg=None, force_fallback=False):
     if platform == "moonshot":
         # 老黄的 Moonshot 账号可能在国际站；kimi_api_url 可覆盖，默认国内站
         url = (cfg.get("kimi_api_url") or "").strip() or url
+    if platform == "custom":
+        # ccSwitch 等本地/远程 OpenAI 兼容代理，地址完全由配置决定；
+        # 不回落 api_url（那是智谱端点），缺地址直接报错，别打错门。
+        url = (cfg.get("custom_api_url") or "").strip()
     if not url or not key:
         raise RuntimeError(
             f"模型路由 {role}：{p['label']} 缺接口地址或密钥，请检查 config.json")
