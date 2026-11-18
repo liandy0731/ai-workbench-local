@@ -9,9 +9,9 @@
   4. 需求摘要追加进 context.md（越用越懂上下文）
   5. 原始文件移入 inbox\\已处理\\（助理通道移入 <项目>\\_原始\\_已归档\\）
 
-两个入口：
+三个入口（2026-11-18 加飞书 Claw 语音缓存）：
   A. 本地 inbox\\ —— 老黄手动丢文件、手机 OB「待入库」同步进来的
-  B. 助理通道 D:\\WorkBuddy\\Claw\\inbox\\<项目>\\_原始\\ —— 只认这一层
+  B. 助理通道 D:\\WorkBuddy\\Claw\\inbox\\<项目>\\_原始\\ —— 只认这一层；C. 飞书 Claw 语音缓存（Temp\feishu-media）—— 手机语音先落这里，2026-11-18 起自动接进录音投递
 
 方案A·定死分工（2026-11-01 老黄确认）：
   Claw 只负责把原始素材落进 _原始\\，分析权归 watcher 独占。
@@ -67,6 +67,14 @@ EXTRA_INBOXES = [r"D:\WorkBuddy\Claw\inbox"]
 # 录音投递通道（2026-11-05 新增）：桌面「录音投递.bat」打开的就是这个文件夹，
 # 手机/录音笔传上来的录音直接丢这里，心跳自动搬进 inbox 走转写分析
 RECORDER_INBOX = os.path.join(BASE, "录音投递")
+
+# 飞书 Claw 语音缓存通道（2026-11-18 老黄：「手机录音经飞书 claw 发，是试过最顺的方式」）。
+# 病根：飞书侧把语音下到这个 Temp 目录就停了，watcher 四个入口都扫不到。
+# 11-11 / 11-13 / 11-16 每次都是 AI 会话手动 cp 才进的流水线，今天没人 cp 就卡了 3 小时。
+# 现在由心跳自己接管：只收「启用后新增」的音频，首次运行把现存文件记为已看过，不翻旧账。
+FEISHU_MEDIA_DIR = r"C:\Users\10011\AppData\Local\Temp\feishu-media"
+FEISHU_MEDIA_LEDGER = os.path.join(BASE, "飞书缓存_已接管.json")
+FEISHU_MEDIA_MAX_AGE_HOURS = 24  # 超过一天没被接管的不碰（避免把飞书陈年缓存翻出来重投）
 
 # ===== 方案A·定死分工（2026-11-01 老黄确认）=====
 # Claw 只负责把「原始素材」落进 <项目>\_原始\，分析权归 watcher 独占。
@@ -1479,6 +1487,69 @@ def archive_raw(paths):
             log(f"原始素材归档失败 {p}：{e}")
 
 
+def pull_from_feishu_media():
+    """飞书 Claw 语音缓存 → 录音投递（2026-11-18 根治手动 cp）。
+
+    以前手机经飞书发录音，文件只落在 Temp/feishu-media，四个入口都扫不到；
+    每次都是人在会话里手动 cp 才进流水线。现在心跳每轮自己接管：
+    - 首次运行：把缓存里现存文件全部记为「已看过」，不翻旧账、不重复入库；
+    - 之后只接管新出现的音频（mtime 在 24h 内），复制到录音投递；
+    - 原件保留在缓存（飞书客户端可能还要用），靠台账去重。
+    """
+    if not os.path.isdir(FEISHU_MEDIA_DIR):
+        return
+    ledger = {}
+    try:
+        if os.path.isfile(FEISHU_MEDIA_LEDGER):
+            with open(FEISHU_MEDIA_LEDGER, encoding="utf-8") as f:
+                ledger = json.load(f) or {}
+    except Exception as e:
+        log(f"飞书语音缓存台账读取失败，本轮跳过：{e}")
+        return
+    first_run = not os.path.isfile(FEISHU_MEDIA_LEDGER)
+    now = time.time()
+    os.makedirs(RECORDER_INBOX, exist_ok=True)
+    changed = False
+    for name in sorted(os.listdir(FEISHU_MEDIA_DIR)):
+        p = os.path.join(FEISHU_MEDIA_DIR, name)
+        if not os.path.isfile(p) or name.startswith((".", "~", "_")):
+            continue
+        if not name.lower().endswith(AUDIO_EXT):
+            continue
+        try:
+            st = os.stat(p)
+        except OSError:
+            continue
+        key = f"{name}|{int(st.st_mtime)}|{st.st_size}"
+        if first_run or key in ledger:
+            if first_run:
+                ledger[key] = {"seen_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S")}
+                changed = True
+            continue
+        if now - st.st_mtime > FEISHU_MEDIA_MAX_AGE_HOURS * 3600:
+            ledger[key] = {"skipped": "超过接管时限", "at": datetime.now().strftime("%Y-%m-%d %H:%M:%S")}
+            changed = True
+            continue
+        stamp = datetime.fromtimestamp(st.st_mtime).strftime("%Y%m%d_%H%M%S")
+        dst_name = f"飞书_{stamp}_{name}"
+        dst = os.path.join(RECORDER_INBOX, dst_name)
+        try:
+            shutil.copy2(p, dst)   # 不删原件：飞书客户端可能还要回听
+            ledger[key] = {"taken": dst_name, "at": datetime.now().strftime("%Y-%m-%d %H:%M:%S")}
+            changed = True
+            log(f"飞书语音缓存接管：{name} → 录音投递/{dst_name}")
+        except Exception as e:
+            log(f"飞书语音缓存接管失败 {name}：{e}")
+    if changed:
+        try:
+            tmp = FEISHU_MEDIA_LEDGER + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(ledger, f, ensure_ascii=False, indent=2)
+            os.replace(tmp, FEISHU_MEDIA_LEDGER)
+        except Exception as e:
+            log(f"飞书语音缓存台账写入失败：{e}")
+
+
 def pull_from_recorder():
     """录音投递通道：把 录音投递\\ 里的文件原样搬进 inbox（不读内容，音频交给转写流程）"""
     if not os.path.isdir(RECORDER_INBOX):
@@ -1723,6 +1794,7 @@ def scan_once():
     retry_stuck_executing()
     resolve_stale_exec_asks()
     pull_answers()
+    pull_from_feishu_media()   # 手机飞书语音：先接进录音投递，本轮就能被 pull_from_recorder 搬走
     pull_from_recorder()
     pull_from_ob_wait()
     pull_from_extra()
