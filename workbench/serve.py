@@ -362,6 +362,60 @@ def finalize_approved(item):
 
 PIPELINE_DIR = r"D:\WorkBuddy\老黄专享\超哥需求"
 
+# ---------- 后台设置：流水线模型/密钥在线配置（2026-11-13 老黄：随时换 key 和模型） ----------
+# 读的是流水线的 config.json（model_router 每轮心跳重读，改完即生效，不用重启）。
+# 密钥只回显「是否已配置 + 尾 4 位」，完整值永不返回前端；保存时留空 = 不改。
+PIPE_CFG = os.path.join(PIPELINE_DIR, "config.json")
+PIPE_KEY_FIELDS = ("api_key", "deepseek_api_key", "kimi_api_key",
+                   "volcengine_asr_key", "volcengine_asr_access_key",
+                   "bailian_api_key", "custom_api_key", "feishu_app_secret")
+PIPE_URL_FIELDS = ("api_url", "kimi_api_url", "custom_api_url")
+PIPE_ROLES = ("analyst", "reviewer", "writer", "verifier")
+PIPE_PLATFORMS = {"deepseek": "DeepSeek 官方", "moonshot": "Moonshot 开放平台",
+                  "bailian": "阿里云百炼", "zhipu": "智谱官方",
+                  "custom": "自定义/OpenAI兼容（ccSwitch）"}
+PIPE_ASR = {"volcengine": "火山豆包 Seed-ASR 2.0", "bailian": "阿里云百炼"}
+
+
+def read_pipeline_config():
+    with open(PIPE_CFG, encoding="utf-8") as f:
+        return json.load(f)
+
+
+def save_pipeline_config(cfg):
+    """原子写 + 写前备份，写坏概率为零；未知字段原样保留。"""
+    bak = PIPE_CFG + ".bak-后台设置"
+    try:
+        if os.path.exists(PIPE_CFG):
+            shutil.copyfile(PIPE_CFG, bak)
+    except Exception:
+        pass
+    tmp = PIPE_CFG + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(cfg, f, ensure_ascii=False, indent=2)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, PIPE_CFG)
+
+
+def pipeline_config_view(cfg):
+    """给前端的安全视图：key 打码，端点与角色明文。"""
+    keys = {}
+    for k in PIPE_KEY_FIELDS:
+        v = str(cfg.get(k) or "").strip()
+        keys[k] = {"set": bool(v), "tail": v[-4:] if v else ""}
+    return {
+        "model_roles": {r: {"platform": (cfg.get("model_roles", {}).get(r, {}) or {}).get("platform", ""),
+                            "model": (cfg.get("model_roles", {}).get(r, {}) or {}).get("model", "")}
+                        for r in PIPE_ROLES},
+        "asr_provider": cfg.get("asr_provider", ""),
+        "asr_model": cfg.get("asr_model", ""),
+        "urls": {u: cfg.get(u, "") for u in PIPE_URL_FIELDS},
+        "keys": keys,
+        "platforms": PIPE_PLATFORMS,
+        "asr_options": PIPE_ASR,
+    }
+
 
 # ---------- 执行中页卡（2026-11-09 老黄：看不到后台有多少任务在跑，是 Codex 还是 DSH） ----------
 # 三路数据合起来才准：
@@ -575,8 +629,22 @@ _TECH_NAME = ("test", "check", "audit", "manifest", "results", "package",
 # 代码子目录里的 README/AGENTS 是给工程师看的，别把它挑成「唯一必读」
 _TECH_README = ("readme.md", "agents.md", "current_progress.md")
 _DOC_DIR = ("报告", "调研工具", "证据", "交付", "docs")
-_MUST_HINT = ("★先看我", "先看我", "一页纸", "导读", "00_决策摘要", "决策摘要",
-              "验收总表", "交付验收", "验收导读", "交付物", "结论", "总结")
+# 2026-11-18 老黄：「我实际上只需要看这个文档就行了」——那份评估报告本身。
+# 病根：旧 _MUST_HINT 把「★先看我_一页纸验收导读.md」摆在第一位，导读抢了必读位，
+# 真报告反被塞进「其它文档」。导读/总表/核对结果都是**派生件**（摘要），只配当附注。
+# 拆分口径：派生件关键词换成「导读类」，正文档另立「正文关键词」，两边不混。
+_GUIDE_HINT = ("先看我", "一页纸", "导读", "阅读指引", "决策摘要", "验收总表",
+               "核对结果", "结构检查", "验收清单", "速览")
+# 正文档词：文件名带这些的更像主交付（刻意不认「总结/结论」，那多半是派生摘要）
+_MAIN_HINT = ("评估", "可行性", "方案", "报告", "分析", "调研", "论证", "结题",
+              "提案", "说明书", "规划", "汇报", "白皮书", "手册")
+_MAIN_DIR = ("报告/", "交付/", "正文/", "docs/", "输出/")
+
+
+def _is_guide(rel):
+    """派生摘要件（导读/总表/核对结果）：老黄要看的是正文，不是别人替他写的一页纸。"""
+    b = rel.rsplit("/", 1)[-1].lower()
+    return any(k.lower() in b for k in _GUIDE_HINT)
 
 
 def _output_bucket(rel, ext):
@@ -604,25 +672,41 @@ def _output_bucket(rel, ext):
 
 
 def _pick_must_read(names):
-    """挑出「唯一必读」那份。关键词只比文件名，别让「验收/」这种目录名抢走主交付文档。"""
-    for key in _MUST_HINT:
-        for n in names:
-            if key.lower() in n.rsplit("/", 1)[-1].lower():
-                return n
-    # 老交付包习惯把正文放「交付/」，取篇幅最长的那份当主文档
-    deliver = [n for n in names if n.startswith("交付/") and n.lower().endswith(".md")]
+    """挑出「唯一必读」那份**正文**。
+
+    2026-11-18 改口径：先剔掉导读类派生件，再按
+    「交付目录里的正文（可网页预览的 .md 优先，同名 docx 次之）→ 文件名带正文档词
+    → 旧交付包最长 md → 只有表格时用表格 → 兜底」挑一份。
+    整批只剩导读时退回导读（总比挑空强），但不主动往那儿指。
+    """
+    pool = [n for n in names if not _is_guide(n)]
+    if not pool:
+        return names[0] if names else ""
+    # ① 交付目录（报告/交付/docs…）里的 .md：能直接出 HTML 审阅版，最省老黄的事
+    md_main = [n for n in pool
+               if n.lower().startswith(_MAIN_DIR) and n.lower().endswith(".md")]
+    if md_main:
+        return sorted(md_main, key=len)[0]
+    # ② 交付目录里其它正文（docx/pdf/txt）
+    any_main = [n for n in pool if n.lower().startswith(_MAIN_DIR)]
+    if any_main:
+        return sorted(any_main, key=len)[0]
+    # ③ 文件名就是正文档（报告压在根目录的旧单子）
+    for key in _MAIN_HINT:
+        c = [n for n in pool if key in n.rsplit("/", 1)[-1]]
+        if c:
+            md = [n for n in c if n.lower().endswith(".md")]
+            return sorted(md or c, key=len)[0]
+    # ④ 老交付包习惯把正文放「交付/」，取篇幅最长的那份当主文档
+    deliver = [n for n in pool if n.startswith("交付/") and n.lower().endswith(".md")]
     if deliver:
         return sorted(deliver, key=len, reverse=True)[0]
-    for pre in ("报告/", "docs/", "调研工具/"):
-        c = [n for n in names if n.startswith(pre)]
-        if c:
-            return c[0]
-    # 2026-11-10：交付物只有一份 Excel 时，它就是必读，别因为扩展名挑不中而落到兜底
-    sheets = [n for n in names if n.lower().endswith((".xlsx", ".xlsm", ".xls"))]
-    docs = [n for n in names if n.lower().endswith((".md", ".txt", ".docx", ".pdf"))]
+    # ⑤ 交付物只有一份 Excel 时，它就是必读
+    sheets = [n for n in pool if n.lower().endswith((".xlsx", ".xlsm", ".xls"))]
+    docs = [n for n in pool if n.lower().endswith((".md", ".txt", ".docx", ".pdf"))]
     if sheets and not docs:
         return sheets[0]
-    return names[0] if names else ""
+    return pool[0]
 
 
 def read_req_output(rid):
@@ -699,12 +783,15 @@ def read_req_output(rid):
     read_files = sorted([x for x in files if x["bucket"] == "read"], key=_rank)
     ref_files = sorted([x for x in files if x["bucket"] == "ref"], key=lambda x: x["name"])
     tech_files = sorted([x for x in files if x["bucket"] == "tech"], key=lambda x: x["name"])
+    guides = [x["name"] for x in read_files if _is_guide(x["name"])]
     guide = {
         "total": len(files),
         "read": len(read_files),
         "ref": len(ref_files),
         "tech": len(tech_files),
         "must_read": _pick_must_read([x["name"] for x in read_files]),
+        # 派生导读件单独给前端当「想看速览」小链接，不占必读位
+        "guide_file": guides[0] if guides else "",
     }
     return {"ok": True, "id": rid, "status": s.get("status"),
             "files": read_files + ref_files + tech_files,
@@ -1229,6 +1316,14 @@ class Handler(SimpleHTTPRequestHandler):
             except Exception as e:
                 self._send_json({"ok": False, "error": str(e)}, 400)
             return
+        if p == "/api/pipeline_config":
+            # 后台设置：读流水线 config.json 安全视图（key 打码）
+            try:
+                cfg = read_pipeline_config()
+                self._send_json({"ok": True, "cfg": pipeline_config_view(cfg)})
+            except Exception as e:
+                self._send_json({"ok": False, "error": f"读取流水线配置失败：{e}"}, 500)
+            return
         if p in ("/review", "/review.html"):
             self.path = "/review.html"
         if p in ("/", "/index.html"):
@@ -1237,6 +1332,54 @@ class Handler(SimpleHTTPRequestHandler):
 
     def do_POST(self):
         p = urllib.parse.urlparse(self.path).path
+        if p == "/api/pipeline_config":
+            # 后台设置保存：key 留空 = 不改；白名单字段 + 原子写 + 写前备份
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+                body = json.loads(self.rfile.read(n).decode("utf-8") or "{}")
+                if not isinstance(body, dict):
+                    raise ValueError("payload 必须是对象")
+                cfg = read_pipeline_config()
+                # 1) 密钥：空 = 不改
+                for k in PIPE_KEY_FIELDS:
+                    v = str(body.get("keys", {}).get(k, "") or "").strip()
+                    if v:
+                        cfg[k] = v
+                # 2) 端点：直接更新（允许清空）
+                for u in PIPE_URL_FIELDS:
+                    if u in body.get("urls", {}):
+                        cfg[u] = str(body["urls"][u] or "").strip()
+                # 3) ASR
+                ap = str(body.get("asr_provider", "") or "").strip().lower()
+                if ap:
+                    if ap not in PIPE_ASR:
+                        raise ValueError(f"asr_provider 只支持：{'/'.join(PIPE_ASR)}")
+                    cfg["asr_provider"] = ap
+                am = str(body.get("asr_model", "") or "").strip()
+                if body.get("asr_model") is not None:
+                    cfg["asr_model"] = am
+                # 4) 模型角色：白名单校验
+                roles_in = body.get("model_roles", {}) or {}
+                mr = cfg.setdefault("model_roles", {})
+                for r in PIPE_ROLES:
+                    if r not in roles_in:
+                        continue
+                    spec = roles_in[r] or {}
+                    plat = str(spec.get("platform", "") or "").strip()
+                    model = str(spec.get("model", "") or "").strip()
+                    if plat and plat not in PIPE_PLATFORMS:
+                        raise ValueError(f"{r} 的平台 {plat} 不在支持列表")
+                    if plat:
+                        mr.setdefault(r, {})["platform"] = plat
+                    if model:
+                        mr.setdefault(r, {})["model"] = model
+                save_pipeline_config(cfg)
+                self._send_json({"ok": True,
+                                 "msg": "已保存，心跳每轮自动重读配置，即刻生效",
+                                 "cfg": pipeline_config_view(cfg)})
+            except Exception as e:
+                self._send_json({"ok": False, "error": str(e)}, 400)
+            return
         if p == "/api/save":
             try:
                 n = int(self.headers.get("Content-Length", 0))

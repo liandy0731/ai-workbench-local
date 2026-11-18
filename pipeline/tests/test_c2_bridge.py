@@ -673,5 +673,63 @@ ok(_r3.returncode == 0 and "GROUP_DRAG_OK" in (_r3.stdout or ""),
    "项目组拖拽排序 node 实测通过（手柄渲染 / 前后移动 / 移到末尾 / 自拖与非法 id 防护）"
    + (("｜" + (_r3.stderr or "").strip()) if _r3.returncode else ""))
 
+print("=== 11. 待阅卡「我只需要看这一份」（2026-11-18 老黄：导读别抢正文位）===")
+# 后端口径：导读/总表是派生件，必读必须是交付目录里的正文档
+import importlib.util as _iu  # noqa: E402
+_wbfile = r"D:\WorkBuddy\个人工作台\workbench\serve.py"
+_spec = _iu.spec_from_file_location("wb_serve_probe", _wbfile)
+_smod = _iu.module_from_spec(_spec)
+_spec.loader.exec_module(_smod)
+_book = ["★先看我_一页纸验收导读.md", "报告/A 项目可行性评估.md",
+         "报告/A 项目可行性评估.docx", "证据/原文溯源.md", "调研工具/对照表.md"]
+ok(_smod._pick_must_read(_book) == "报告/A 项目可行性评估.md",
+   "必读挑中真报告，不看导读")
+ok(_smod._is_guide("★先看我_一页纸验收导读.md") and _smod._is_guide("00_决策摘要.md"),
+   "导读/决策摘要识别为派生件")
+ok(not _smod._is_guide("报告/A 项目可行性评估.md"), "正文档不误判成派生件")
+ok(_smod._pick_must_read(["★先看我_一页纸验收导读.md"]) == "★先看我_一页纸验收导读.md",
+   "整批只有导读时兜底它，不挑空")
+ok(_smod._pick_must_read(["数据/报价清单.xlsx", "说明.txt"]).endswith(".xlsx"),
+   "表格交付物也能当必读（不因扩展名挑空）")
+# 前端：主文档独占绿框、导读降为小链接、其余文档折叠
+_a5 = _js.index("function buildOutHtml(")
+_b5 = _js.index("/* 批阅卡片：加载产出内容 */")
+_probe4 = """
+function esc(s){return String(s==null?"":s).replace(/[&<>"']/g,
+  function(c){return {"&":"&amp;","<":"&lt;",">":"&gt;",'\\"':"&quot;","'":"&#39;"}[c];});}
+%s
+function eq(c,l){ if(!c){ console.error("FAIL "+l); process.exit(1); } }
+function F(n,k,o){var f={name:n,path:"D:/x/"+n,bucket:k,preview:true,content:"#x"};
+  for(var key in (o||{})) f[key]=o[key]; return f;}
+var files=[F("★先看我_一页纸验收导读.md","read"),
+  F("报告/A 项目可行性评估.docx","read",{preview:false}),
+  F("报告/A 项目可行性评估.md","read"), F("调研工具/对照表.md","read"),
+  F("证据/x.md","ref"), F("技术附件/gen.py","tech",{preview:false})];
+var j={ok:true,files:files,guide:{total:6,read:4,ref:1,tech:1,
+  must_read:"报告/A 项目可行性评估.md",guide_file:"★先看我_一页纸验收导读.md"}};
+var r=buildOutHtml(j,{artifact_review:[{name:"报告/A 项目可行性评估.md",pass:true}]},"R1");
+var green=r.body.slice(r.body.indexOf('class="out-guide"'),r.body.indexOf('class="out-more"'));
+eq(green.indexOf("报告/A 项目可行性评估.md")>0,"绿框主位是真报告");
+eq(green.indexOf("打开这份报告")>0,"绿框有大字打开按钮");
+eq(green.indexOf("你要验收的只有这 1 份")>0,"绿框文案写明只看一份");
+eq(green.indexOf("打开导读")>0 && green.indexOf("不是交付物本身")>0,"导读降为附注小链接");
+eq(r.body.indexOf('class="out-more"')>0,"其余文档收进折叠区");
+eq(r.body.indexOf("其余文档 3 份")>0,"折叠区数量=read4-主1-导读1+ref1");
+eq(r.body.indexOf("out-sec-h")<0,"旧的平铺标题已去掉");
+var r2=buildOutHtml({ok:true,files:[F("报告/B 评估.docx","read",{preview:false})],
+  guide:{total:1,read:1,must_read:"报告/B 评估.docx"}},{},"R2");
+eq(r2.body.indexOf("out-guide-path")>0 && r2.body.indexOf("/preview.html")<0,
+  "Word 主文档给本地路径，不出死链");
+var r3=buildOutHtml({ok:true,files:[F("a.py","tech",{preview:false})],guide:{}},{},"R3");
+eq(r3.body.indexOf("a.py")>0,"没挑出必读时全清单兜底不丢文件");
+console.log("OUT_HTML_OK");
+""" % _js[_a5:_b5]
+_p4 = os.path.join(TMP, "_out_probe.js")
+open(_p4, "w", encoding="utf-8").write(_probe4)
+_r4 = _sp.run(["node", _p4], capture_output=True, text=True, encoding="utf-8")
+ok(_r4.returncode == 0 and "OUT_HTML_OK" in (_r4.stdout or ""),
+   "产出清单 node 渲染实测通过（主文档独占绿框 / 导读降级 / 其余折叠）"
+   + (("｜" + (_r4.stderr or "").strip()) if _r4.returncode else ""))
+
 shutil.rmtree(TMP, ignore_errors=True)
 print("\n全部通过：%d 项" % PASS[0])

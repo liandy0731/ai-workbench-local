@@ -321,6 +321,12 @@ details.run-tech pre{white-space:pre-wrap;word-break:break-all;overflow-wrap:any
 .out-guide-one .out-prev{font-size:12.5px;padding:4px 12px;}
 .out-guide-tip{font-size:11.5px;color:#5b6b60;line-height:1.6;margin-top:7px;}
 .out-sec-h{font-size:12px;font-weight:700;color:#556;margin:10px 0 3px;word-break:break-word;overflow-wrap:anywhere;}
+/* 2026-11-18：主文档独占绿框，导读只做小链接，其余文档整体折叠 */
+.out-guide-path{font-size:12px;color:#8a5b00;background:#fff8e6;border:1px solid #f0dca8;border-radius:6px;padding:2px 9px;word-break:break-word;overflow-wrap:anywhere;}
+.out-guide-more{display:flex;flex-wrap:wrap;gap:6px 8px;align-items:center;min-width:0;margin-top:8px;padding-top:7px;border-top:1px dashed #cfe6d3;font-size:11.5px;color:#5b6b60;}
+.out-more{margin-top:9px;border:1px dashed var(--border);border-radius:8px;padding:7px 10px;min-width:0;background:#fcfcfd;}
+.out-more>summary{cursor:pointer;font-size:12px;color:#556;font-weight:600;word-break:break-word;overflow-wrap:anywhere;}
+.out-more .out-file:last-child{border-bottom:0;}
 .out-file.is-star{background:#fffbe9;border-radius:7px;padding-left:7px;}
 .out-star{display:inline-block;font-size:10.5px;font-weight:700;color:#8a5b00;background:#ffe9a8;border-radius:4px;padding:1px 6px;margin-right:5px;white-space:nowrap;}
 .out-tech{margin-top:9px;border:1px dashed var(--border);border-radius:8px;padding:7px 10px;min-width:0;}
@@ -550,12 +556,25 @@ details.run-tech pre{white-space:pre-wrap;word-break:break-all;overflow-wrap:any
 .trace-row{font-size:11.5px;color:var(--muted);line-height:1.6;word-break:break-word;overflow-wrap:anywhere;margin-bottom:6px;}
 .task-modal-ops{flex:0 0 auto;position:static;background:#fff;border-top:1px solid var(--border);margin:0;padding:12px 22px;}
 @media(max-width:860px){.intake-fields,.intake-segs,.today-grid,.tgrid,body.tight .tgrid,.field-grid{grid-template-columns:1fr}}
+/* 2026-11-13 后台设置面板：模型角色 / 密钥 / 转写引擎 */
+.sgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(230px,100%),1fr));gap:10px;}
+.sgrid>*{min-width:0;}
+.scard{border:1px solid var(--border);border-radius:10px;padding:10px 12px;background:#fafbfc;display:flex;flex-direction:column;gap:4px;word-break:break-word;overflow-wrap:anywhere;}
+.scard b{font-size:13px;color:#1f2937;}
+.scard label{font-size:11px;color:#6b7280;margin-top:4px;}
+.scard input,.scard select{width:100%;box-sizing:border-box;font-size:12px;padding:5px 7px;border:1px solid var(--border);border-radius:7px;background:#fff;}
+.skey{font-size:11px;margin-top:2px;}
+.skey-ok{color:#059669;}
+.skey-no{color:#9ca3af;}
+.sstep{font-size:13px;font-weight:600;color:#1f2937;margin:14px 0 6px;padding:5px 10px;background:#eef2ff;border-left:3px solid #6366f1;border-radius:6px;}
+.sstep-desc{font-weight:400;font-size:11px;color:#6b7280;margin-left:8px;}
 </style>
 </head>
 <body data-page-node-id="h9TgLFsjt2DtbZLHxsD08D">
 <header data-page-node-id="cpqZJrAeXqZkzUiRRwsBpN"><h1 data-page-node-id="9z2iYGTZM5wQU9VHWoDXRx">🧰 老黄智能工作台</h1><span class="sub" data-page-node-id="SMYDOm3pIwQ9KD1kuhNDEw"><span data-page-node-id="bOMspX1H16q419Gu9pewuk">本地可编辑看板 · 数据存于 workbench/data.json · 所有改动自动保存</span></span><span class="conn" id="conn" data-page-node-id="0jmXklIB00bjziMwh3txnw">连接检测中…</span><div id="headerOps" data-page-node-id="12QgBAdyCgDyK69u72Oaog">
   <button class="btn ghost" id="addProj" data-page-node-id="dkzpv2d1QYsoUudjJHiG33">+ 添加项目</button>
   <button class="btn" id="addTask" data-page-node-id="o3q2cklz1FVsZTKrC7M5fM">+ 添加事项</button>
+  <button class="btn ghost" id="btnSettings" title="模型角色 / 密钥 / 转写引擎 在线配置">⚙ 设置</button>
 </div></header>
 <div id="saveWarn" data-page-node-id="MYpLIqioaJ5axOB4RIghcK">
   <b data-page-node-id="9K97kUXctd169DGTWPFI9g">⚠️ 未连接本地服务，此时录入的数据不会被保存</b>
@@ -677,6 +696,14 @@ details.run-tech pre{white-space:pre-wrap;word-break:break-all;overflow-wrap:any
 </h2>
 <div id="tasksWrap" data-page-node-id="K4RKc1aHkcaPV3ZTx3eW9m"></div>
 </div><!-- /#taskPanel -->
+
+<div class="overlay" id="settingsOverlay"><div class="modal" style="width:min(780px,100%);max-height:86vh;overflow:auto;">
+  <h2 style="margin-top:0;">⚙ 后台设置 · 模型与密钥</h2>
+  <p style="font-size:12px;color:#6b7280;margin:4px 0 14px;">改完保存即生效（心跳每轮自动重读配置，无需重启）。密钥只显示尾 4 位，<b>留空 = 不修改</b>。ccSwitch 等 OpenAI 兼容代理：角色平台选「自定义」，填好 custom 端点与密钥即可接 Claude/GPT。</p>
+  <div id="settingsBody" style="font-size:13px;">加载中…</div>
+  <div id="settingsMsg" style="font-size:12px;color:#6b7280;min-height:16px;margin:6px 0;"></div>
+  <div class="modal-ops"><button class="btn ghost" data-close="settingsOverlay">关闭</button><button class="btn" id="settingsSave">保存</button></div>
+</div></div>
 
 <div class="overlay" id="projOverlay" data-page-node-id="v2YXX1Z4UMfELCj81jIAGM"><div class="modal" data-page-node-id="00y6Kk3WT31gOT2qO2XPBn">
   <h2 id="projTitle" data-page-node-id="gjbPpcPQerhUiyDWDXg9jp">添加项目</h2>
@@ -1443,6 +1470,114 @@ function makeModalDraggable(){
   });
 }
 makeModalDraggable();
+
+// ---------- ⚙ 后台设置：按流程步骤分组（2026-11-13 老黄核实修正版） ----------
+// 真实流程：录音转写 → ①出纪要(writer) → ②需求分析(analyst) → ③派活执行(写手重写派活项
+//           + Codex/DSH 外部执行器干活，不走模型) → ④产出自检(reviewer) → ⑤老黄批阅
+//           → 批阅中追问核实(verifier)
+const SET_STEPS = [
+  {num:"①", name:"出纪要", role:"writer", desc:"素材进门 → 写手出纪要+派活条目，供分流卡逐条拍板"},
+  {num:"②", name:"需求分析", role:"analyst", desc:"需求稿细化；也是追问时的默认答问角色"},
+  {num:"③", name:"派活执行", role:null, desc:"写手负责重写派活项（与①共用配置）；干活由 Codex / DSH 外部执行器完成，不走模型"},
+  {num:"④", name:"产出自检", role:"reviewer", desc:"执行完成后评审员自动质检，不达标打回重做"},
+  {num:"⑤", name:"批阅核实", role:"verifier", desc:"老黄批阅中遇问题追问，核实员核实细节，页面显示「谁在答」"}
+];
+// 每个平台用哪把 key、哪个端点（key_field 与 model_router.py 的 PLATFORMS 一一对应）
+const SET_PLAT_KEY = {
+  deepseek:{key:"deepseek_api_key", keyLabel:"DeepSeek 密钥"},
+  moonshot:{key:"kimi_api_key", keyLabel:"Kimi 密钥", url:"kimi_api_url", urlLabel:"Kimi 端点（国际站才填，留空用国内站）"},
+  bailian:{key:"bailian_api_key", keyLabel:"阿里百炼密钥"},
+  zhipu:{key:"api_key", keyLabel:"智谱密钥", url:"api_url", urlLabel:"智谱端点"},
+  custom:{key:"custom_api_key", keyLabel:"自定义平台密钥", url:"custom_api_url", urlLabel:"自定义端点（ccSwitch 完整 /v1/chat/completions 地址）"}
+};
+const SET_ALL_KEYS = ["deepseek_api_key","kimi_api_key","bailian_api_key","api_key","custom_api_key","volcengine_asr_key","volcengine_asr_access_key","feishu_app_secret"];
+const SET_ALL_URLS = ["api_url","kimi_api_url","custom_api_url"];
+const SET_ROLE_LABELS = {analyst:"分析员", reviewer:"评审员", writer:"写手", verifier:"核实员"};
+let setCfg = null;
+function setVal(id){ const el=document.getElementById(id); return el?el.value.trim():""; }
+function openSettings(){
+  openOverlay("settingsOverlay");
+  document.getElementById("settingsMsg").textContent="";
+  document.getElementById("settingsBody").innerHTML="加载中…";
+  fetch("/api/pipeline_config").then(r=>r.json()).then(j=>{
+    if(!j.ok){ document.getElementById("settingsBody").innerHTML='<span style="color:#b91c1c">'+esc(j.error||"加载失败")+'</span>'; return; }
+    setCfg=j.cfg; renderSettings();
+  }).catch(e=>{ document.getElementById("settingsBody").innerHTML='<span style="color:#b91c1c">加载失败：'+esc(e.message)+'</span>'; });
+}
+function renderSettings(){
+  const c=setCfg; if(!c) return;
+  renderSettings._keyOwner={}; renderSettings._urlOwner={}; renderSettings._stepNo=0;
+  const platOpts=sel=>Object.entries(c.platforms||{}).map(([k,v])=>`<option value="${k}"${k===sel?" selected":""}>${esc(v)}</option>`).join("");
+  const keyStatus=f=>{ const st=(c.keys||{})[f]||{}; return st.set?`<span class="skey-ok">已配置 ····${esc(st.tail)}</span>`:'<span class="skey-no">未配置</span>'; };
+  let h='<div class="sstep">第 0 步 · 录音转写</div><div class="sgrid"><div class="scard"><label>转写引擎</label><select id="set_asr_provider">'+Object.entries(c.asr_options||{}).map(([k,v])=>`<option value="${k}"${k===c.asr_provider?" selected":""}>${esc(v)}</option>`).join("")+'</select><label>型号</label><input id="set_asr_model" value="'+esc(c.asr_model||"")+'" placeholder="留空用默认"></div>';
+  for(const [f,label] of [["volcengine_asr_key","火山 ASR Key"],["volcengine_asr_access_key","火山 ASR AccessKey（旧版控制台才需要）"]]){
+    const st=(c.keys||{})[f]||{};
+    h+=`<div class="scard"><label>${label}</label><div class="skey">${keyStatus(f)}</div><input id="set_key_${f}" type="password" placeholder="${st.set?"留空保持不变":"填入新密钥"}" autocomplete="new-password"></div>`;
+  }
+  h+='</div>';
+  for(const step of SET_STEPS){
+    renderSettings._stepNo++;
+    h+=`<div class="sstep">${step.num} 第 ${renderSettings._stepNo} 步 · ${step.name}<span class="sstep-desc">${esc(step.desc)}</span></div>`;
+    if(!step.role){
+      h+='<div class="sgrid"><div class="scard"><b>外部执行器（Codex / DSH）</b><div class="skey">干活由外部 CLI 完成，不走模型、无需密钥；执行器路径见 docs/路径配置说明.md</div></div></div>';
+      continue;
+    }
+    const s=(c.model_roles||{})[step.role]||{};
+    h+=`<div class="sgrid"><div class="scard"><b>${esc(step.name)}（${SET_ROLE_LABELS[step.role]}）</b><label>平台</label><select id="set_plat_${step.role}">${platOpts(s.platform)}</select><label>型号</label><input id="set_model_${step.role}" value="${esc(s.model||"")}" placeholder="如 deepseek-flash"></div>`;
+    const cur=SET_PLAT_KEY[s.platform];
+    if(cur){
+      const kf=cur.key;
+      h+=`<div class="scard"><label>${cur.keyLabel}（当前平台）</label>`;
+      if(renderSettings._keyOwner[kf]!==undefined){
+        h+=`<div class="skey">${keyStatus(kf)} · 与第 ${renderSettings._keyOwner[kf]} 步共用</div></div>`;
+      }else{
+        renderSettings._keyOwner[kf]=renderSettings._stepNo;
+        const st=(c.keys||{})[kf]||{};
+        h+=`<div class="skey">${keyStatus(kf)}</div><input id="set_key_${kf}" type="password" placeholder="${st.set?"留空保持不变":"填入新密钥"}" autocomplete="new-password"></div>`;
+      }
+      if(cur.url){
+        const uf=cur.url;
+        h+=`<div class="scard"><label>${cur.urlLabel}</label>`;
+        if(renderSettings._urlOwner[uf]!==undefined){
+          h+=`<div class="skey">与第 ${renderSettings._urlOwner[uf]} 步共用</div></div>`;
+        }else{
+          renderSettings._urlOwner[uf]=renderSettings._stepNo;
+          h+=`<input id="set_url_${uf}" value="${esc((c.urls||{})[uf]||"")}" placeholder="https://…"></div>`;
+        }
+      }
+    }
+    h+='</div>';
+  }
+  h+='<div class="sstep">其他 · 飞书通知</div><div class="sgrid"><div class="scard"><label>飞书 app_secret</label>';
+  const fst=(c.keys||{})["feishu_app_secret"]||{};
+  h+=`<div class="skey">${keyStatus("feishu_app_secret")}</div><input id="set_key_feishu_app_secret" type="password" placeholder="${fst.set?"留空保持不变":"填入新密钥"}" autocomplete="new-password"></div></div>`;
+  document.getElementById("settingsBody").innerHTML=h;
+}
+function saveSettings(){
+  const c=setCfg; if(!c) return;
+  const body={keys:{},urls:{},model_roles:{},
+    asr_provider:setVal("set_asr_provider"), asr_model:setVal("set_asr_model")};
+  for(const k of SET_ALL_KEYS){
+    const el=document.getElementById("set_key_"+k);
+    if(el && el.value.trim()) body.keys[k]=el.value.trim();
+  }
+  for(const u of SET_ALL_URLS){
+    const el=document.getElementById("set_url_"+u);
+    if(el) body.urls[u]=el.value.trim();
+  }
+  for(const step of SET_STEPS){
+    body.model_roles[step.role]={platform:setVal("set_plat_"+step.role), model:setVal("set_model_"+step.role)};
+  }
+  const msg=document.getElementById("settingsMsg");
+  msg.style.color="#6b7280"; msg.textContent="保存中…";
+  fetch("/api/pipeline_config",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)})
+    .then(r=>r.json()).then(j=>{
+      if(j.ok){ setCfg=j.cfg; renderSettings(); msg.style.color="#059669"; msg.textContent="✓ "+(j.msg||"已保存，即刻生效"); }
+      else { msg.style.color="#b91c1c"; msg.textContent="✗ "+(j.error||"保存失败"); }
+    }).catch(e=>{ msg.style.color="#b91c1c"; msg.textContent="✗ 保存失败："+e.message; });
+}
+document.getElementById("btnSettings").onclick=openSettings;
+document.getElementById("settingsSave").onclick=saveSettings;
 /* 2026-11-12 项目组拖拽排序：⠿ 手柄拖动项目分组，顺序写回 data.json 的 projects 数组（自动保存）。
    未归属项目固定在末尾不可拖；隐藏的空项目相对位置不动，只挪被拖的那一个。 */
 function moveProject(dragId, targetId, place){
@@ -3399,6 +3534,74 @@ function mdRender(src){
   return out.join("\n");
 }
 
+/* 待阅卡产出清单（纯函数，2026-11-18 从 loadReqOutputs 拆出，便于 node 实测）
+   2026-11-09 老黄「我是产品经理，产出物更多是文档，不是代码」→ 按 read/ref/tech 分档；
+   2026-11-18 老黄「我实际上只需要看这个文档就行了」→ 主文档独占绿框并给大字按钮，
+   导读只是派生摘要、降为一行小链接，其余文档整体折叠：一屏看完，不用自己在十几份里找。*/
+function buildOutHtml(j, it0, rid){
+  const g=j.guide||{};
+  const all=j.files||[];
+  const rd=all.filter(f=>f.bucket==="read"), rf=all.filter(f=>f.bucket==="ref"), tc=all.filter(f=>f.bucket==="tech");
+  // 2026-11-10 老黄：逐份状态（哪几份过了、哪几份没过），来自自检的产物级判定
+  const revMap={};
+  ((it0&&it0.artifact_review)||[]).forEach(x=>{if(x&&x.name) revMap[x.name]=x;});
+  const arAll=((it0&&it0.artifact_review)||[]).filter(x=>x&&x.name);
+  const nF=arAll.filter(x=>!x.pass).length, nP=arAll.length-nF;
+  const vBadge=rv=>{
+    if(!rv) return "";
+    const ok=!!rv.pass;
+    return `<span style="flex:0 0 auto;padding:1px 7px;border-radius:6px;font-size:11.5px;`
+      +`background:${ok?"#e7f5ea":"#fdecec"};color:${ok?"#1a7f37":"#a32d2d"};`
+      +`border:1px solid ${ok?"#bfe3c8":"#f2c4c4"}">${ok?"✅ 已通过":"❌ 待修正"}</span>`;
+  };
+  const link=(f,label)=>{
+    // 2026-11-10 老黄：Excel 交付物也走网页版预览（不开 Excel 直接看表）
+    const href=f.sheet
+      ? `/api/req_sheet?id=${encodeURIComponent(rid)}&file=${encodeURIComponent(f.name)}`
+      : `/preview.html?id=${encodeURIComponent(rid)}&file=${encodeURIComponent(f.name)}`;
+    return `<a class="out-prev" href="${href}" target="_blank" rel="noopener">${label||(f.sheet?"📊 打开表格网页版":"📖 打开 HTML 审阅版")}</a>`;
+  };
+  const row=(f,star)=>{
+    const rv=revMap[f.name], why=(rv&&!rv.pass&&(rv.issues||[]).length)
+      ? `<div style="flex-basis:100%;min-width:0;color:#a32d2d;font-size:12px;line-height:1.55;word-break:break-word;overflow-wrap:anywhere">↳ ${esc((rv.issues||[]).join("；"))}</div>`:"";
+    return f.preview
+      ? `<div class="out-file${star?" is-star":""}"><span class="out-icon">${f.sheet?"📊":"📄"}</span>${star?'<span class="out-star">⭐ 先看这份</span>':""}${esc(f.name)}${vBadge(rv)}${link(f)}${f.sheet&&f.content?`<div style="flex-basis:100%;min-width:0;color:#5b6470;font-size:12px;word-break:break-word;overflow-wrap:anywhere">${esc(f.content)}</div>`:""}${why}</div>`
+      : `<details><summary>${esc(f.name)} ${vBadge(rv)}</summary><pre>${esc(f.content===null?("文件路径："+f.path):f.content)}</pre>${why}</details>`;
+  };
+  const techRow=f=>`<div class="out-file"><span class="out-icon">🔧</span>${esc(f.name)}${f.preview?link(f,"打开"):""}</div>`;
+  const must=g.must_read?rd.find(f=>f.name===g.must_read):null;
+  const gd=(g.guide_file&&g.guide_file!==g.must_read)?rd.find(f=>f.name===g.guide_file):null;
+  let html="";
+  if(must){
+    const rest=Math.max(0,(g.total||all.length)-1);
+    const mainLink=must.preview
+      ? link(must,must.sheet?"📊 打开表格网页版":"📖 打开这份报告")
+      : `<span class="out-guide-path">本地文件：${esc(must.name)}（Word/PDF 不支持网页预览，去产出目录双击打开）</span>`;
+    html+='<div class="out-guide">'
+      +`<div class="out-guide-h">✅ 这批 ${g.total||all.length} 个文件里，你要验收的只有这 1 份</div>`
+      +`<div class="out-guide-one">${must.sheet?"📊":"📄"} ${esc(must.name)} ${vBadge(revMap[must.name])}${mainLink}</div>`
+      +`<div class="out-guide-tip">${rest?`其余 ${rest} 份（证据、对照表、代码与检查记录）已收进下面折叠区，给工程同事交接备查，验收不用看。`:"这批产出就这一份文档，看完就能拍板。"}</div>`
+      +(gd?`<div class="out-guide-more">📄 想先看 AI 写的一页纸速览？${link(gd,"打开导读")}<span class="out-guide-tip" style="margin:0">（摘要，不是交付物本身）</span></div>`:"")
+      +'</div>';
+  }
+  const other=[...rd.filter(f=>f!==must&&f!==gd),...rf];
+  if(other.length){
+    html+=`<details class="out-more"><summary>📄 其余文档 ${other.length} 份 · 备查，不影响验收（点开才展开）</summary>`+other.map(f=>row(f,false)).join("")+'</details>';
+  }
+  if(tc.length){
+    html+=`<details class="out-tech"><summary>🔧 技术附件 ${tc.length} 个 · 不用看（点开才展开）</summary>`+tc.map(techRow).join("")+'</details>';
+  }
+  if(!must) html=all.map(f=>row(f,false)).join("")+html;  // 没挑出必读就退回原清单，不丢文件
+  const verdictBar=arAll.length
+    ?'<div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;min-width:0;padding:8px 11px;margin:0 0 9px;background:#fff;border:1px solid var(--border);border-radius:8px;font-size:12.5px">'
+      +'<span>逐份验收：</span>'
+      +`<b style="color:#1a7f37">✅ ${nP} 份通过</b>`
+      +(nF?`<b style="color:#a32d2d">❌ ${nF} 份待修正</b><span style="color:#5b6470">（重做只动这 ${nF} 份，已通过的不返工）</span>`:'<span style="color:#5b6470">全部通过</span>')
+      +'</div>'
+    :"";
+  return {verdictBar:verdictBar, body:html, truncated:!!j.truncated};
+}
+
 /* 批阅卡片：加载产出内容 */
 function loadReqOutputs(){
   document.querySelectorAll('.pend-card.req[data-kind="approval"]').forEach(card=>{
@@ -3414,66 +3617,9 @@ function loadReqOutputs(){
             +'<span class="pend-ask-tip">出稿要几十秒，完成后这里自动刷新</span></div>';
           return;
         }
-        // 2026-11-09 老黄：「我是产品经理，产出物更多是文档，不是代码」。
-        // 后端已按 read / ref / tech 分档：这里只摊开人读文档，并直接点出「唯一必读」；
-        // 代码、测试日志、证据文件收进默认折叠的技术附件，别再平铺几十条吓人。
-        const g=j.guide||{};
-        const all=j.files||[];
-        const rd=all.filter(f=>f.bucket==="read"), rf=all.filter(f=>f.bucket==="ref"), tc=all.filter(f=>f.bucket==="tech");
-        // 2026-11-10 老黄：逐份状态（哪几份过了、哪几份没过），来自自检的产物级判定
         const it0=pendingItems.find(x=>x.id===card.dataset.id)||{};
-        const revMap={};
-        (it0.artifact_review||[]).forEach(x=>{if(x&&x.name) revMap[x.name]=x;});
-        const arAll=(it0.artifact_review||[]).filter(x=>x&&x.name);
-        const nF=arAll.filter(x=>!x.pass).length, nP=arAll.length-nF;
-        const vBadge=rv=>{
-          if(!rv) return "";
-          const ok=!!rv.pass;
-          return `<span style="flex:0 0 auto;padding:1px 7px;border-radius:6px;font-size:11.5px;`
-            +`background:${ok?"#e7f5ea":"#fdecec"};color:${ok?"#1a7f37":"#a32d2d"};`
-            +`border:1px solid ${ok?"#bfe3c8":"#f2c4c4"}">${ok?"✅ 已通过":"❌ 待修正"}</span>`;
-        };
-        const link=(f,label)=>{
-          // 2026-11-10 老黄：Excel 交付物也走网页版预览（不开 Excel 直接看表）
-          const href=f.sheet
-            ? `/api/req_sheet?id=${encodeURIComponent(card.dataset.id)}&file=${encodeURIComponent(f.name)}`
-            : `/preview.html?id=${encodeURIComponent(card.dataset.id)}&file=${encodeURIComponent(f.name)}`;
-          return `<a class="out-prev" href="${href}" target="_blank" rel="noopener">${label||(f.sheet?"📊 打开表格网页版":"📖 打开 HTML 审阅版")}</a>`;
-        };
-        const row=(f,star)=>{
-          const rv=revMap[f.name], why=(rv&&!rv.pass&&(rv.issues||[]).length)
-            ? `<div style="flex-basis:100%;min-width:0;color:#a32d2d;font-size:12px;line-height:1.55;word-break:break-word;overflow-wrap:anywhere">↳ ${esc((rv.issues||[]).join("；"))}</div>`:"";
-          return f.preview
-            ? `<div class="out-file${star?" is-star":""}"><span class="out-icon">${f.sheet?"📊":"📄"}</span>${star?'<span class="out-star">⭐ 先看这份</span>':""}${esc(f.name)}${vBadge(rv)}${link(f)}${f.sheet&&f.content?`<div style="flex-basis:100%;min-width:0;color:#5b6470;font-size:12px;word-break:break-word;overflow-wrap:anywhere">${esc(f.content)}</div>`:""}${why}</div>`
-            : `<details><summary>${esc(f.name)} ${vBadge(rv)}</summary><pre>${esc(f.content===null?("文件路径："+f.path):f.content)}</pre>${why}</details>`;
-        };
-        const techRow=f=>`<div class="out-file"><span class="out-icon">🔧</span>${esc(f.name)}${f.preview?link(f,"打开"):""}</div>`;
-        const must=g.must_read?rd.find(f=>f.name===g.must_read):null;
-        let html="";
-        if(must){
-          const rest=Math.max(0,(g.total||all.length)-1);
-          html+='<div class="out-guide">'
-            +`<div class="out-guide-h">✅ 这批一共 ${g.total||all.length} 个文件，你只要读 1 份</div>`
-            +`<div class="out-guide-one">${must.sheet?"📊":"📄"} ${esc(must.name)} ${link(must,must.sheet?"📊 打开表格网页版":"📖 打开这一份")}</div>`
-            +`<div class="out-guide-tip">${rest?`其余 ${rest} 个是代码、测试记录和查证材料，给工程同事交接备查，产品验收不用看。`:"这批产出就这一份文档，看完就能拍板。"}</div>`
-            +'</div>';
-        }
-        const other=[...rd.filter(f=>f!==must),...rf];
-        if(other.length){
-          html+=`<div class="out-sec-h">📄 其它文档 ${other.length} 份（想细看再点，不影响验收）</div>`+other.map(f=>row(f,false)).join("");
-        }
-        if(tc.length){
-          html+=`<details class="out-tech"><summary>🔧 技术附件 ${tc.length} 个 · 不用看（点开才展开）</summary>`+tc.map(techRow).join("")+'</details>';
-        }
-        if(!must) html=all.map(f=>row(f,false)).join("")+html;  // 没挑出必读就退回原清单，不丢文件
-        const verdictBar=arAll.length
-          ?'<div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;min-width:0;padding:8px 11px;margin:0 0 9px;background:#fff;border:1px solid var(--border);border-radius:8px;font-size:12.5px">'
-            +'<span>逐份验收：</span>'
-            +`<b style="color:#1a7f37">✅ ${nP} 份通过</b>`
-            +(nF?`<b style="color:#a32d2d">❌ ${nF} 份待修正</b><span style="color:#5b6470">（重做只动这 ${nF} 份，已通过的不返工）</span>`:'<span style="color:#5b6470">全部通过</span>')
-            +'</div>'
-          :"";
-        box.innerHTML=verdictBar+html+(j.truncated?'<div class="pend-ask-tip">文件太多，清单只列前 50 个；其余都在产出目录里，产品验收不用管。</div>':"");
+        const r=buildOutHtml(j,it0,card.dataset.id);
+        box.innerHTML=r.verdictBar+r.body+(r.truncated?'<div class="pend-ask-tip">文件太多，清单只列前 50 个；其余都在产出目录里，产品验收不用管。</div>':"");
       }).catch(err=>{ box.textContent="产出加载失败："+err.message; });
   });
 }
