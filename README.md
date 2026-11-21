@@ -1,6 +1,6 @@
 # ai-workbench-local
 
-本机运行的「智能工作台」**全量代码快照**。私有仓库。快照时间：2026-11-18。
+本机运行的「智能工作台」**全量代码快照**。私有仓库。快照时间：2026-11-21。
 
 ## 这是什么
 
@@ -24,7 +24,7 @@ ai-workbench-local/
 │   └── 路径配置说明.md         clone 到新机器必须改的硬编码路径
 ├── workbench/                 ① 网页工作台（生产目录：个人工作台\workbench）
 │   ├── serve.py                HTTP 服务，端口 8765，所有 API 在这里
-│   ├── dashboard.html          主页面，五个页卡（含内联 JS/CSS）
+│   ├── dashboard.html          主页面，七个页卡（含内联 JS/CSS）；纪要弹窗左右并排，右侧可登记错词纠错
 │   ├── preview.html            产出在线预览（Markdown 渲染）
 │   ├── review.html            评审页
 │   ├── add_task.py 等 8 个脚本  任务登记、提醒、推送、看板生成等
@@ -42,7 +42,7 @@ ai-workbench-local/
     ├── material_*.py / meeting_minutes.py / audio_dedup.py 等  素材处理
     ├── 启动心跳.bat             一键起 watcher
     ├── config.example.json     → 复制成 config.json，填自己的密钥
-    └── tests/                  17 套回归测试（脚本式断言）
+    └── tests/                  18 套回归测试（脚本式断言，含 test_minutes_correct.py 纪要纠错）
 ```
 
 ## 仓库里没有什么，为什么
@@ -109,5 +109,7 @@ python test_model_router.py --live          # 额外用真 key 给四角色各�
 **11-11 ~ 11-13 补记**：流水线「进门直出纪要」改造落地——进门判定取消（老黄 11-12 拍板，只留 ≤300 字纯派活短路直接进需求分析），一切素材进门自动出纪要再逐条定去向；新增 `builtin_asr.py`（WorkBuddy 内置转写优先，排队超 40 分钟或失败落豆包兜底）、`material_brief.py`、`task_bridge.py` 等模块；`model_router.py` 支持 `custom` 平台（ccSwitch 等 OpenAI 兼容代理接 Claude/GPT，`custom_api_url` + `custom_api_key` 配，缺地址直接报错不乱打门）。
 
 **11-17 补记**：**依赖隔离**——流水线改用专用 venv `envs\chaoge-watcher`，`启动心跳.bat` 与注册表自启项一并切换。原因是 11-16 往共用的 `versions\3.13.12` 装 faster-whisper 把 requests / openai / python-docx / mutagen / lark-oapi / xlsxwriter 清掉了，watcher 启动即死且不留日志，静默停摆三天。详见 `requirements.txt` 顶部说明。
+
+**11-18 ~ 11-21 补记**：飞书 Claw 语音自动接管（心跳扫 `Temp\feishu-media` 复制进录音投递，首次不翻旧账、超 24h 不碰）；「今天」页卡只读卡改可点跳事项管理并高亮。11-21 **纪要纠错**：纪要全文弹窗改左右并排（左读正文、右登记「错词 → 正确写法」，边读边改）；执行前预览三处命中数，确认后一次同步会议纪要 md / 逐字转写稿 `_原始素材.md` / Q1..Qn 分流卡的标题、原文引用、上下文、待办、要点（结构字段不动、其他卡不动）；写前备份到产出目录 `_纠错备份\<时间戳>\`，可一键精确退回。后端新增 `/api/correct_preview|history|apply|undo` 四个接口。`pipeline/tests/test_minutes_correct.py` 5 项回归覆盖预览零写入、三处同步、字段保护、退回、非法规则拦截，生产与仓库两种目录布局均可跑。
 
 > ✅ 火山转写已在 2026-11-10 用真 key 端到端跑通：`audio.data` 本地 base64 直传被接口接受（官方文档虽只列 `audio.url`），不需要 TOS / IAM AK-SK；2.26MB / 约 2.5 分钟会议 10.7 秒出稿。key 必须是豆包语音新版控制台的 **UUID**，火山方舟的 `ark-` key 会报 `401 Invalid X-Api-Key`。详见 `docs/架构说明.md`。

@@ -84,6 +84,40 @@ tr.closed td{background:#fbfbfc;color:var(--muted);}
 .vf-a{font-size:14px;line-height:1.85;color:var(--text);white-space:pre-wrap;word-break:break-word;overflow-wrap:anywhere;background:#f6f9ff;border:1px solid #d7e3f5;border-radius:10px;padding:12px 14px;max-height:42vh;overflow:auto;min-width:0;}
 .vf-files{font-size:11.5px;color:var(--muted);line-height:1.7;margin-top:9px;word-break:break-word;overflow-wrap:anywhere;min-width:0;}
 .vf-tip{font-size:12px;color:var(--muted);line-height:1.7;margin-top:10px;padding:8px 10px;background:#fff8e8;border:1px solid #f0d9a8;border-radius:8px;word-break:break-word;overflow-wrap:anywhere;min-width:0;}
+/* 2026-11-18 老黄：看纪要全文改成弹窗，不要塞在卡片最下面找不到。
+   浅色底 + 深字，正文区独立滚动，表格/长句一律自动换行，不出横向滚动条。 */
+.minutes-modal{width:min(1320px,100%);max-width:100%;box-sizing:border-box;max-height:88vh;display:flex;flex-direction:column;overflow:hidden;min-width:0;}
+/* 2026-11-21 老黄：纪要左 / 纠错右并排常显，边读边改；窄屏自动改上下堆叠 */
+.minutes-split{display:flex;gap:12px;flex:1;min-height:0;min-width:0;}
+.minutes-split>*{min-width:0;}
+@media(max-width:860px){.minutes-split{flex-direction:column;}.minutes-split>*{flex:1 1 auto !important;}}
+.minutes-modal h2{margin-bottom:4px;word-break:break-word;overflow-wrap:anywhere;}
+.minutes-meta{font-size:11.5px;color:var(--muted);line-height:1.6;margin-bottom:10px;word-break:break-word;overflow-wrap:anywhere;min-width:0;}
+.minutes-body{flex:1 1 58%;min-height:0;min-width:0;overflow:auto;margin:0;padding:14px 16px;background:#fff;border:1px solid var(--border);border-radius:10px;font-size:13.5px;line-height:1.85;color:#2b323c;word-break:break-word;overflow-wrap:anywhere;}
+.minutes-body h1,.minutes-body h2,.minutes-body h3{font-size:15px;margin:14px 0 7px;color:#1b4bb8;}
+.minutes-body p{margin:0 0 10px;}
+.minutes-body ul,.minutes-body ol{padding-left:22px;margin:0 0 10px;}
+.minutes-body table{width:100%;border-collapse:collapse;font-size:12.5px;margin:8px 0;}
+.minutes-body td,.minutes-body th{border:1px solid #e5e9f0;padding:6px 8px;word-break:break-word;overflow-wrap:anywhere;}
+.minutes-body th{background:#f4f6fb;color:#3d4653;}
+.minutes-body blockquote{border-left:3px solid #cddcff;background:#f7faff;padding:8px 11px;margin:0 0 10px;color:#4a5568;}
+.minutes-body pre{white-space:pre-wrap;word-break:break-word;overflow-wrap:anywhere;background:#f6f7fb;border:1px solid var(--border);border-radius:8px;padding:9px 11px;font-size:12px;}
+/* 2026-11-21 老黄：纪要弹窗「✎ 纠错替换」——错词→正确词，一次同步纪要/转写/Q卡片 */
+.mc-panel{flex:1 1 42%;min-height:0;min-width:0;overflow:auto;margin:0;padding:12px 14px;background:#f8faff;border:1px solid var(--border);border-radius:10px;word-break:break-word;overflow-wrap:anywhere;}
+.mc-panel h3{font-size:14px;color:#1b4bb8;margin-bottom:8px;}
+.mc-panel.hide{display:none;}
+.mc-tip{font-size:12px;color:#5a6472;line-height:1.7;margin-bottom:10px;padding:8px 10px;background:#fff8e8;border:1px solid #f0d9a8;border-radius:8px;}
+.mc-row{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-bottom:7px;min-width:0;}
+.mc-row input{flex:1 1 150px;min-width:0;padding:6px 8px;border:1px solid var(--border);border-radius:7px;font-size:12.5px;font-family:inherit;box-sizing:border-box;}
+.mc-row .mc-arrow{color:#8a94a3;font-size:12px;flex:0 0 auto;}
+.mc-row button{flex:0 0 auto;}
+.mc-chk{display:flex;gap:16px;flex-wrap:wrap;font-size:12.5px;color:#3d4653;margin:10px 0 8px;min-width:0;}
+.mc-chk label{display:inline-flex;align-items:center;gap:5px;cursor:pointer;}
+.mc-chk input{width:auto;}
+.mc-result{margin-top:10px;font-size:12.5px;line-height:1.7;color:#2b323c;background:#fff;border:1px solid var(--border);border-radius:8px;padding:10px 12px;white-space:pre-wrap;word-break:break-word;overflow-wrap:anywhere;}
+.mc-result.hide{display:none;}
+.mc-result .ok{color:#137333;font-weight:600;}
+.mc-result .warn{color:#a32d2d;font-weight:600;}
 .pend-verify.flash{box-shadow:0 0 0 3px #b5d4f4;}
 /* 21:51 老黄：所有弹窗要能拖动，拖开看被挡住的数据 */
 .modal-drag-handle{cursor:move;user-select:none;-webkit-user-select:none;touch-action:none;}
@@ -512,13 +546,6 @@ details.run-tech pre{white-space:pre-wrap;word-break:break-all;overflow-wrap:any
 .disp-ops label{white-space:normal;cursor:pointer;display:inline-flex;align-items:center;gap:3px}
 .disp-who{max-width:100%;padding:2px 6px;font-size:12px;border:1px solid var(--border);
   border-radius:6px;background:#fff;color:#3d4653}
-.disp-out{margin-top:10px;border:1px solid var(--border);border-radius:8px;background:#fff;
-  padding:10px 13px;max-height:430px;overflow:auto;font-size:13px;line-height:1.78;color:#2b323c;
-  word-break:break-word;overflow-wrap:anywhere}
-.disp-out h1,.disp-out h2,.disp-out h3{font-size:14px;margin:12px 0 6px;color:#1b4bb8}
-.disp-out table{width:100%;border-collapse:collapse;font-size:12.4px}
-.disp-out td,.disp-out th{border:1px solid #e5e9f0;padding:5px 7px;
-  word-break:break-word;overflow-wrap:anywhere}
 .pend-assign{display:inline-flex;flex-wrap:wrap;align-items:center;gap:5px;min-width:0;word-break:break-word;overflow-wrap:anywhere}
 .pend-assign select{max-width:170px}
 .tcard-tags .who{background:#e8efff;color:#1d3f8f}
@@ -533,10 +560,15 @@ details.run-tech pre{white-space:pre-wrap;word-break:break-all;overflow-wrap:any
 .today-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(240px,100%),1fr));gap:10px;margin-top:12px}
 .today-grid>*{min-width:0}
 .today-item{background:#fafbff;border:1px solid var(--border);border-radius:9px;padding:9px 11px;
-  font-size:12.5px;color:#243040;word-break:break-word;overflow-wrap:anywhere}
+  font-size:12.5px;color:#243040;word-break:break-word;overflow-wrap:anywhere;
+  cursor:pointer;transition:box-shadow .15s,border-color .15s}
+.today-item:hover{box-shadow:0 3px 12px rgba(99,102,241,.16);border-color:#cdd2f5}
 .today-item .g{font-weight:600;color:#1b4bb8}
 .today-item.od{background:#fff5f5;border-color:#f4c2c2}
 .today-item.od .g{color:#c0392b}
+/* 2026-11-19：从「今天」卡片跳来时高亮定位到的那条事项 */
+.tcard.task-flash{box-shadow:0 0 0 3px #b5d4f4!important;border-color:#7aa5e8!important;background:#f4f9ff!important}
+tr.task-flash td{background:#eaf2ff!important}
 .today-jump{margin-top:10px;display:flex;flex-wrap:wrap;gap:8px}
 /* 2026-11-12 11:1x 编辑弹窗改 flex 三段式：head 固定 / body 独立滚动 / 操作条常驻，滚轮不再被吞 */
 .task-modal{width:min(820px,100%);max-width:100%;box-sizing:border-box;max-height:calc(100vh - 48px);
@@ -800,6 +832,38 @@ details.run-tech pre{white-space:pre-wrap;word-break:break-all;overflow-wrap:any
     <div class="modal-ops">
       <button class="btn ghost" id="vfAskAgain">再问一个</button>
       <button class="btn" id="vfClose">看完了</button>
+    </div>
+  </div>
+</div>
+
+<div class="overlay note-overlay" id="minutesOverlay">
+  <div class="modal note-modal minutes-modal">
+    <h2 id="mTitle">纪要全文</h2>
+    <div class="minutes-meta" id="mMeta"></div>
+    <div class="minutes-split">
+    <div class="minutes-body" id="mBody"><p>正在读纪要…</p></div>
+    <div class="mc-panel" id="mcPanel">
+      <h3>✎ 纠错替换（填错词，边读边改）</h3>
+      <div class="mc-tip">转写不准的字词，在这里登记「旧词 → 正确写法」。确认前先看预览命中数；执行后纪要、逐字转写稿、下面 Q1/Q2 卡片会一起改。改错了可一键退回。</div>
+      <div id="mcRows"></div>
+      <button class="btn ghost sm" id="mcAddRow" style="margin-top:2px;">＋ 加一条</button>
+      <div class="mc-chk">
+        <label><input type="checkbox" id="mcTgtMinutes" checked> 会议纪要</label>
+        <label><input type="checkbox" id="mcTgtTranscript" checked> 逐字转写稿</label>
+        <label><input type="checkbox" id="mcTgtCards" checked> Q1/Q2 卡片</label>
+      </div>
+      <div class="modal-ops" style="justify-content:flex-start;">
+        <button class="btn ghost sm" id="mcPreview">🔍 预览命中</button>
+        <button class="btn sm" id="mcApply">✓ 确认替换</button>
+        <button class="btn ghost sm" id="mcUndo">↩ 退回上次</button>
+      </div>
+      <div class="mc-result hide" id="mcResult"></div>
+    </div>
+    </div><!-- /minutes-split -->
+    <div class="modal-ops">
+      <button class="btn ghost sm" id="mDownloadMd" title="下载原始 Markdown 纪要">⬇ 下载 .md</button>
+      <button class="btn sm" id="mDownloadPdf" title="生成排版好的 PDF（约 1–3 秒）">⬇ 下载 PDF</button>
+      <button class="btn ghost sm" id="mClose">关闭 · Esc</button>
     </div>
   </div>
 </div>
@@ -1266,7 +1330,7 @@ function renderTaskCard(t){
   const isStub=!prog||prog===st||/^待[\u4e00-\u9fa5]{1,3}$/.test(prog)||/^需求(已|待审)/.test(prog);
   const showProg=!isStub;
   const longText=String(t.note||"").length>40||(showProg&&prog.length>30);
-  return `<div class="tcard${closed?' closed':''}" onclick="if(event.target.closest('[data-task-act]'))return;quickProgress('${t.id}')" title="点击查看/更新进度">
+  return `<div class="tcard${closed?' closed':''}" data-tid="${esc(t.id)}" onclick="if(event.target.closest('[data-task-act]'))return;quickProgress('${t.id}')" title="点击查看/更新进度">
     <div class="tcard-top">
       <div class="tcard-title">${esc(t.title)}</div>
       <div class="tcard-ops" onclick="event.stopPropagation()">
@@ -1374,7 +1438,7 @@ function renderTable(list, hidden, filterProject){
     const closed=isClosed(t);
     const dl=daysLeft(t.due);
     const overdue=!closed && dl!==null && dl<0;
-    return `<tr class="${closed?'closed':''}">
+    return `<tr class="${closed?'closed':''}" data-tid="${esc(t.id)}">
       <td style="text-align:center"><input type="checkbox" class="rowcb" value="${t.id}"></td>
       <td>${esc(t.title)}${t.status==="已终止"&&t.terminate_reason?`<div class="mini">终止原因：${esc(t.terminate_reason)}</div>`:""}</td>
       <td>${esc(projName(t.project))}</td>
@@ -1509,7 +1573,7 @@ function renderSettings(){
   renderSettings._keyOwner={}; renderSettings._urlOwner={}; renderSettings._stepNo=0;
   const platOpts=sel=>Object.entries(c.platforms||{}).map(([k,v])=>`<option value="${k}"${k===sel?" selected":""}>${esc(v)}</option>`).join("");
   const keyStatus=f=>{ const st=(c.keys||{})[f]||{}; return st.set?`<span class="skey-ok">已配置 ····${esc(st.tail)}</span>`:'<span class="skey-no">未配置</span>'; };
-  let h='<div class="sstep">第 0 步 · 录音转写</div><div class="sgrid"><div class="scard"><label>转写引擎</label><select id="set_asr_provider">'+Object.entries(c.asr_options||{}).map(([k,v])=>`<option value="${k}"${k===c.asr_provider?" selected":""}>${esc(v)}</option>`).join("")+'</select><label>型号</label><input id="set_asr_model" value="'+esc(c.asr_model||"")+'" placeholder="留空用默认"></div>';
+  let h='<div class="sstep">第 0 步 · 录音转写<span class="sstep-desc">主路径是 WorkBuddy 内置转写（自动排队，开关在流水线 config.json 的 builtin_asr，不在此页配置）；下方只是「内置超时或失败后的 API 兜底」：先火山，火山再失败才百炼</span></div><div class="sgrid"><div class="scard"><label>API 兜底引擎（内置优先，此项仅兜底）</label><select id="set_asr_provider">'+Object.entries(c.asr_options||{}).map(([k,v])=>`<option value="${k}"${k===c.asr_provider?" selected":""}>${esc(v)}</option>`).join("")+'</select><label>兜底型号（百炼用；火山固定 Seed-ASR 2.0）</label><input id="set_asr_model" value="'+esc(c.asr_model||"")+'" placeholder="留空用默认"></div>';
   for(const [f,label] of [["volcengine_asr_key","火山 ASR Key"],["volcengine_asr_access_key","火山 ASR AccessKey（旧版控制台才需要）"]]){
     const st=(c.keys||{})[f]||{};
     h+=`<div class="scard"><label>${label}</label><div class="skey">${keyStatus(f)}</div><input id="set_key_${f}" type="password" placeholder="${st.set?"留空保持不变":"填入新密钥"}" autocomplete="new-password"></div>`;
@@ -2025,7 +2089,7 @@ function renderToday(){
     const t=x.t;
     const due=t.due?`📅 ${esc(t.due)}`:"📅 未设截止";
     const who=t.assignee?` · 👤 ${esc(ASSIGNEE_NAME[t.assignee]||t.assignee)}`:"";
-    return `<div class="today-item${x.g==="已逾期"?" od":""}">
+    return `<div class="today-item${x.g==="已逾期"?" od":""}" data-id="${esc(t.id)}" onclick="gotoTask('${esc(t.id)}')" title="点开去事项管理，定位到这一条">
       <div class="g">${esc(x.g)}${x.days!=null?`（${x.days<0?"逾期 "+(-x.days)+" 天":x.days===0?"就是今天":x.days+" 天后"}）`:""}</div>
       <div>${esc(t.title||"")}</div>
       <div class="today-sub">${due}${who} · ${esc(t.status||"")}</div></div>`;
@@ -2033,7 +2097,7 @@ function renderToday(){
   box.innerHTML=`<div class="today-panel">
     <h3>未完成事项 ${open.length} 条</h3>
     <div class="today-sub">已逾期 <b>${od}</b> 条 · 没填截止日期 <b>${noDue}</b> 条。
-      没填日期的也列在下面，方便顺手补一个；补完这里才会真正变成行动清单。
+      这里先列前 12 条；<b>点任意一条可跳到「事项管理」并高亮它，直接补日期 / 改状态 / 标记完成</b>。
       需求批阅通过后系统会自动登记一条事项，默认今天 +7 天截止，可撤销。</div>
     <div class="today-grid">${items}</div>
     <div class="today-jump">
@@ -2042,6 +2106,29 @@ function renderToday(){
       <button class="btn sm ghost" onclick="setTab('read')">📖 去待阅队列（${nRead}）</button>
       <button class="btn sm ghost" onclick="setTab('tasks')">🗂 打开事项管理</button>
     </div></div>`;
+}
+
+/* 2026-11-19 老黄选「卡片可点，跳到事项管理定位」：
+   从「今天」点一条 → 清掉所有筛选与折叠（否则目标可能被藏住），切到事项管理，滚动到那条并高亮。 */
+function gotoTask(id){
+  const t=(state.tasks||[]).find(x=>x.id===id);
+  if(!t){ alert("这条事项已不存在，可能刚被删除。"); return; }
+  // 清掉一切会藏住目标的筛选
+  filterProject=null; statusFilter=""; periodFilter=""; colFilters={};
+  collapsed.clear();
+  try{ localStorage.setItem("wb_collapsed","[]"); }catch(e){}
+  if(viewMode!=="card"){ viewMode="card"; try{localStorage.setItem("wb_view","card");}catch(e){} }
+  setTab("tasks");
+  render();
+  // 渲染完再定位（表格视图也支持：行带 data-tid）
+  requestAnimationFrame(()=>{
+    const card=document.querySelector('.tcard[data-tid="'+CSS.escape(id)+'"]')
+            || document.querySelector('tr[data-tid="'+CSS.escape(id)+'"]');
+    if(!card) return;
+    card.scrollIntoView({behavior:"smooth",block:"center"});
+    card.classList.add("task-flash");
+    setTimeout(()=>card.classList.remove("task-flash"),2600);
+  });
 }
 
 function renderPending(){
@@ -2546,10 +2633,10 @@ function pendDispatchCard(it){
     </div>`;
   }).join("");
   const nA=items.filter(x=>x.route==="archive").length;
-  return `<div class="pend-card req intake" data-id="${esc(it.id)}" data-kind="req_dispatch">
+  return `<div class="pend-card req intake" data-id="${esc(it.id)}" data-kind="req_dispatch" data-title="${esc(it.title||it.source_file||"内容纪要")}">
     <div class="pend-top"><span class="pill" style="background:#2f6fed;color:#fff;">纪要分流 · 逐条定去向</span>
       <span class="pend-src">${esc(it.id)}${it.created_at?" · "+esc(String(it.created_at).slice(5,16)):""}</span></div>
-    <div class="pend-title">${esc(it.title||it.source_file||"内容纪要")}</div>
+    <div class="pend-title">${esc(it.title||it.source_file||"内容纪要")}${String(it.id||"").startsWith("REQ-")?'<button class="pend-title-edit" data-act="edittitle" title="改个一眼能认出来的标题，只改显示名，不动纪要内容">✎ 改标题</button>':''}</div>
     <div class="disp-head">📄 纪要已出：<b>${esc(d.file||"（见产出目录）")}</b>｜形态：<b>${esc(d.doc_kind_label||"内容纪要")}</b>
       ｜共 <b>${items.length}</b> 件事待分流${d.project_name?"｜项目："+esc(d.project_name):""}<br>
       已按「一件事一条」归并（步骤、口径都挂在事下面，不再摊成碎条）。AI 建议（默认 ${nA} 件只归档）：
@@ -2566,7 +2653,6 @@ function pendDispatchCard(it){
     <div class="disp-items">${rows}</div>`:`<div class="disp-bar"><button class="btn sm ghost" data-act="disp_view">👁 看纪要全文</button></div>`}
     <div class="intake-note">名下待办在你选「落事项/转需求」后自动进事项管理（带原文出处和纪要编号，之后能一键升级为需求）；
       转需求的事会生成子需求，独立追问/派活/批阅，随时追回这份纪要。纪要末尾会自动追加分流结果，文件本身就是最终档案。</div>
-    <div class="disp-out hide"></div>
     <div class="pend-ops">
       <button class="btn sm" data-act="dispatch_submit">✓ 确认分流</button>
     </div>
@@ -2884,6 +2970,175 @@ document.getElementById("vfAskAgain").onclick=()=>{
   if(b) b.click();
 };
 
+/* 2026-11-18 老黄：点「看纪要全文」直接弹窗，不再往卡片底下塞一大坨。
+   正文用 mdRender 渲染成 HTML，弹窗内独立滚动；点遮罩 / 关闭 / Esc 都能收。 */
+let _minutesId="", _minutesFile="", _minutesText="";
+function openMinutes(id,label){
+  const ov=document.getElementById("minutesOverlay"),
+        body=document.getElementById("mBody");
+  _minutesId=id||""; _minutesFile=""; _minutesText="";
+  // 2026-11-21 老黄：左右并排常显，不再切换；每次打开给纠错栏备一行空规则
+  body.classList.remove("hide");
+  document.getElementById("mcPanel").classList.remove("hide");
+  document.getElementById("mcResult").classList.add("hide");
+  if(!document.querySelector("#mcRows .mc-row")) document.getElementById("mcRows").innerHTML=mcRowHtml();
+  loadCorrectionHistory();
+  document.getElementById("mTitle").textContent=label||"纪要全文";
+  const meta=document.getElementById("mMeta");
+  meta.textContent=id?("需求编号："+id):""; meta.dataset.id=id||"";
+  body.innerHTML="<p>正在读纪要…</p>";
+  ov.classList.add("show");
+  fetch("/api/req_output?id="+encodeURIComponent(id),{cache:"no-store"})
+    .then(r=>r.json()).then(j=>{
+      if(!ov.classList.contains("show")) return;
+      const f=(j.files||[])[0];
+      if(!j.ok||!f){ body.innerHTML='<p style="color:#a32d2d;">读不到纪要文件，请到产出目录查看。</p>'; return; }
+      _minutesFile=f.name||"纪要.md"; _minutesText=f.content||"";
+      /* 老黄 11-18：正文 H1 必须跟卡片标题一致。历史上改标题那次同步代码还没上线，
+         存量纪要会残留旧名字。这里按当前卡片标题兜底改第一行，显示和 .md 下载都对齐。 */
+      if(label && _minutesText){
+        _minutesText=_minutesText.replace(/^#\s+[^\r\n]*/, "# "+label);
+      }
+      body.innerHTML=mdRender(_minutesText||"（文件为空）");
+      body.scrollTop=0;
+    }).catch(e=>{
+      if(ov.classList.contains("show")) body.innerHTML='<p style="color:#a32d2d;">读取失败：'+esc(e.message)+"</p>";
+    });
+}
+function closeMinutes(){ document.getElementById("minutesOverlay").classList.remove("show"); }
+document.getElementById("mClose").onclick=closeMinutes;
+document.getElementById("minutesOverlay").addEventListener("click",e=>{
+  if(e.target.id==="minutesOverlay") closeMinutes();
+});
+function saveBlob(blob,name){
+  const a=document.createElement("a"), url=URL.createObjectURL(blob);
+  a.href=url; a.download=name; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(()=>URL.revokeObjectURL(url),4000);
+}
+function downloadMinutesMd(){
+  if(!_minutesText){ alert("纪要还没读完，稍等一下再点。"); return; }
+  const base=(_minutesFile||"纪要.md").replace(/\.(md|txt)$/i,"")||"纪要";
+  saveBlob(new Blob(["\ufeff"+_minutesText],{type:"text/markdown;charset=utf-8"}),base+".md");
+}
+function downloadMinutesPdf(btn){
+  if(!_minutesId){ alert("没有需求编号，生成不了 PDF。"); return; }
+  const old=btn?btn.textContent:"";
+  if(btn){ btn.disabled=true; btn.textContent="生成中…约 2 秒"; }
+  fetch("/api/req_output_pdf?id="+encodeURIComponent(_minutesId),{cache:"no-store"})
+    .then(r=>{ if(!r.ok) return r.json().then(j=>{throw new Error(j.error||("HTTP "+r.status));}); return r.blob(); })
+    .then(b=>{
+      const base=(_minutesFile||"纪要.md").replace(/\.(md|txt)$/i,"")||"纪要";
+      saveBlob(b,base+".pdf");
+    })
+    .catch(e=>alert("PDF 生成失败："+e.message))
+    .finally(()=>{ if(btn){ btn.disabled=false; btn.textContent=old; } });
+}
+document.getElementById("mDownloadMd").onclick=downloadMinutesMd;
+document.getElementById("mDownloadPdf").onclick=e=>downloadMinutesPdf(e.currentTarget);
+
+/* 2026-11-21 老黄：纪要「✎ 纠错替换」——登记错词→正确写法，预览命中后一次同步三处。
+   同步范围：会议纪要 md / 逐字转写稿 _原始素材.md / 这条需求的 Q1..Qn 卡片文本。
+   执行走后端备份，改错用「↩ 退回上次」还原（只还原本条卡，不动别的卡状态）。 */
+let _mcTargets={minutes:true,transcript:true,cards:true};
+function mcRowHtml(a,b){
+  return `<div class="mc-row"><input class="mc-from" placeholder="旧词（转写错的）" value="${esc(a||"")}"><span class="mc-arrow">→</span><input class="mc-to" placeholder="正确写法" value="${esc(b||"")}"><button class="btn ghost sm" onclick="this.parentNode.remove()">✕</button></div>`;
+}
+function mcRead(){
+  return [].map.call(document.querySelectorAll("#mcRows .mc-row"),r=>({
+    from:(r.querySelector(".mc-from").value||"").trim(),
+    to:(r.querySelector(".mc-to").value||"").trim()}));
+}
+function mcTargets(){
+  return {minutes:document.getElementById("mcTgtMinutes").checked,
+          transcript:document.getElementById("mcTgtTranscript").checked,
+          cards:document.getElementById("mcTgtCards").checked};
+}
+function mcShow(html,bad){ const el=document.getElementById("mcResult"); el.classList.remove("hide"); el.innerHTML=html; }
+function mcHide(){ document.getElementById("mcResult").classList.add("hide"); }
+document.getElementById("mcAddRow").onclick=()=>{
+  document.getElementById("mcRows").insertAdjacentHTML("beforeend",mcRowHtml()); mcHide();
+};
+["mcTgtMinutes","mcTgtTranscript","mcTgtCards"].forEach(id=>{
+  document.getElementById(id).onchange=mcHide;
+});
+function mcPreview(){
+  if(!_minutesId){ alert("没有需求编号。"); return; }
+  mcHide();
+  fetch("/api/correct_preview?id="+encodeURIComponent(_minutesId)
+        +"&pairs="+encodeURIComponent(JSON.stringify(mcRead()))
+        +"&targets="+encodeURIComponent(JSON.stringify(mcTargets())),{cache:"no-store"})
+    .then(r=>r.json()).then(j=>{
+      if(!j.ok) throw new Error(j.error||"预览失败");
+      const s=j.stats||{};
+      const label={minutes:"会议纪要",transcript:"逐字转写稿",cards:"Q1/Q2 卡片"};
+      let h=`<b>预览命中（还没改，确认才生效）：</b>\n`;
+      h+=`· 会议纪要：<b>${s.minutes||0}</b> 处${j.found&&!j.found.minutes?"（未找到纪要文件）":""}\n`;
+      h+=`· 逐字转写稿：<b>${s.transcript||0}</b> 处${j.found&&!j.found.transcript?"（未找到转写稿）":""}\n`;
+      h+=`· Q1/Q2 卡片：<b>${s.cards||0}</b> 处${j.found&&!j.found.cards?"（未找到卡片）":""}\n\n`;
+      (j.per||[]).forEach(p=>{ h+=`<span class="${(p.minutes+p.transcript+p.cards)?"ok":"warn"}">「${esc(p.from)}」→「${esc(p.to)}」</span>：纪要 ${p.minutes} / 转写 ${p.transcript} / 卡片 ${p.cards}\n`; });
+      h+=(j.total===0?"\n<span class='warn'>三处都是 0 命中——旧词可能写错了（要跟原文一字不差）。</span>":"");
+      mcShow(h);
+    }).catch(e=>mcShow(`<span class="warn">预览失败：</span>${esc(e.message)}`));
+}
+document.getElementById("mcPreview").onclick=mcPreview;
+function mcApply(){
+  if(!_minutesId){ alert("没有需求编号。"); return; }
+  const pairs=mcRead().filter(p=>p.from&&p.from!==p.to);
+  if(!pairs.length){ alert("至少填一条「旧词 → 正确写法」，且两者不能一样。"); return; }
+  if(pairs.some(p=>p.from.length<2)){
+    if(!confirm("有旧词只有 1 个字，容易误改很多地方。确定继续？")) return;
+  }
+  fetch("/api/correct_apply",{method:"POST",headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({id:_minutesId,pairs,targets:mcTargets()})})
+    .then(r=>r.json().then(j=>({okHttp:r.ok,j}))).then(({okHttp,j})=>{
+      if(!j.ok||!okHttp) throw new Error(j.error||"替换失败");
+      const msg=`<span class="ok">✓ ${esc(j.msg||"已替换")}</span>\n备份编号：${esc(j.backup||"")}（点「退回上次」可还原）`;
+      mcShow(msg,false);
+      // 左右两栏都保持可见：只刷新纪要正文，不碰右边纠错栏已填的错词
+      const label=document.getElementById("mTitle").textContent;
+      if(document.getElementById("mcTgtMinutes").checked){
+        const keepRules=document.getElementById("mcRows").innerHTML;
+        openMinutes(_minutesId,label);
+        document.getElementById("mcRows").innerHTML=keepRules;
+        mcShow(msg,false);
+      }
+      loadPending(); loadCorrectionHistory();
+    }).catch(e=>mcShow(`<span class="warn">替换失败：</span>${esc(e.message)}`));
+}
+document.getElementById("mcApply").onclick=mcApply;
+function loadCorrectionHistory(){
+  if(!_minutesId) return;
+  fetch("/api/correct_history?id="+encodeURIComponent(_minutesId),{cache:"no-store"})
+    .then(r=>r.json()).then(j=>{ window._mcHistory=(j.history||[]); }).catch(()=>{ window._mcHistory=[]; });
+}
+function mcUndo(){
+  if(!_minutesId){ alert("没有需求编号。"); return; }
+  const h=window._mcHistory||[];
+  if(!h.length && !confirm("没读到备份列表。仍要尝试退回最近一次替换吗？")) return;
+  let backup="";
+  if(h.length>1){
+    const list=h.map((x,i)=>`${i+1}. ${x.time||x.backup}｜${(x.pairs||[]).map(p=>p.from+"→"+p.to).join("、")||"（无记录）"}`).join("\n");
+    const ans=prompt("退回哪一次？输入序号（直接回车 = 最近一次）：\n\n"+list,"1");
+    if(ans===null) return;
+    const i=parseInt(ans,10)-1;
+    if(ans.trim() && (!isNaN(i)) && h[i]) backup=h[i].backup;
+  }
+  if(!confirm("确定退回"+(backup?"这次":"最近一次")+"替换？纪要/转写稿/本条卡片会还原到替换前。")) return;
+  fetch("/api/correct_undo",{method:"POST",headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({id:_minutesId,backup})})
+    .then(r=>r.json().then(j=>({okHttp:r.ok,j}))).then(({okHttp,j})=>{
+      if(!j.ok||!okHttp) throw new Error(j.error||"退回失败");
+      const msg=`<span class="ok">✓ ${esc(j.msg||"已退回")}</span>`;
+      const label=document.getElementById("mTitle").textContent;
+      const keepRules=document.getElementById("mcRows").innerHTML;
+      openMinutes(_minutesId,label);
+      document.getElementById("mcRows").innerHTML=keepRules;
+      mcShow(msg,false);
+      loadPending(); loadCorrectionHistory();
+    }).catch(e=>mcShow(`<span class="warn">退回失败：</span>${esc(e.message)}`));
+}
+document.getElementById("mcUndo").onclick=mcUndo;
+
 /* 回答追问后的流转提示（老黄 17:14：回答完立刻冒出一张待审卡会有点懵）。
    不自动跳页卡；用一条常驻横幅把「已收到 → 正在整理 → 已生成在哪一页」讲清楚。 */
 const FLOW_KEY="wb_ask_flows";
@@ -3126,6 +3381,8 @@ document.addEventListener("click",e=>{
   if(del){ noteAtts.splice(parseInt(del.dataset.attDel,10),1); renderNoteAtts(); }
 });
 document.addEventListener("keydown",e=>{
+  const mo=document.getElementById("minutesOverlay");
+  if(e.key==="Escape"&&mo&&mo.classList.contains("show")){ closeMinutes(); return; }
   const vf=document.getElementById("verifyOverlay");
   if(e.key==="Escape"&&vf&&vf.classList.contains("show")){ closeVerifyResult(true); return; }
   if(!document.getElementById("noteOverlay").classList.contains("show")) return;
@@ -3231,7 +3488,7 @@ document.addEventListener("click",e=>{
     const tc=te.closest(".pend-card"); if(!tc) return;
     const tid=tc.dataset.id, ti=pendingItems.find(x=>x.id===tid)||{};
     openNote({title:"改个标题，一眼认出是哪份素材",
-      hint:"来源原件："+(ti.source_file||"")+"\n\n录音刚生成时立刻改成「日期 + 主题 + 谁说的」，以后翻队列不用回听也认得出来。只改标题，不动状态、不重跑分析。",
+      hint:"来源原件："+(ti.source_file||"")+"\n\n录音刚生成时立刻改成「日期 + 主题 + 谁说的」，以后翻队列不用回听也认得出来。只改标题，不动状态、不重跑分析；纪要正文第一行标题会同步改。",
       value:ti.title||"",placeholder:"例如：11-04 人力资源系统五个维度需求（超哥）",
       okText:"保存标题"},newTitle=>{
       if(!newTitle||newTitle===(ti.title||"")) return;
@@ -3240,7 +3497,7 @@ document.addEventListener("click",e=>{
         .then(r=>r.json()).then(j=>{
           if(!j.ok) throw new Error(j.error||"保存失败");
           ti.title=j.title; _lastPendingJSON="";
-          showPendMsg("标题已改成：" + j.title); renderPending();
+          showPendMsg("标题已改成：" + j.title + (j.minutes_synced?"（纪要正文标题已同步）":"")); renderPending();
         }).catch(err=>alert("改标题失败："+err.message));
     });
     return;
@@ -3281,7 +3538,9 @@ document.addEventListener("click",e=>{
       }).catch(err=>{ alert("补出稿失败："+err.message); regen.disabled=false; regen.textContent=rt; });
     return;
   }
-  const btn=e.target.closest("#pendList .pend-ops button"); if(!btn) return;
+  // 2026-11-18 老黄：分流卡的「批量三按钮/看纪要全文」在 .disp-bar，不在 .pend-ops。
+  // 旧选择器只认 .pend-ops button，点这四个按钮直接 return，界面毫无反应。
+  const btn=e.target.closest("#pendList .pend-ops button, #pendList .disp-bar button"); if(!btn) return;
   const card=btn.closest(".pend-card"); if(!card) return;
   const id=card.dataset.id;
   const isReq=card.classList.contains("req");
@@ -3315,19 +3574,8 @@ document.addEventListener("click",e=>{
       return;
     }
     if(act==="disp_view"){
-      const box=card.querySelector(".disp-out");
-      if(!box) return;
-      if(!box.classList.contains("hide")){ box.classList.add("hide"); return; }
-      box.classList.remove("hide");
-      if(box.dataset.loaded) return;
-      box.dataset.loaded="1";
-      box.innerHTML="<p>正在读纪要…</p>";
-      fetch("/api/req_output?id="+encodeURIComponent(id),{cache:"no-store"})
-        .then(r=>r.json()).then(j=>{
-          const f=(j.files||[])[0];
-          if(!j.ok||!f){ box.innerHTML='<p style="color:#a32d2d;">读不到纪要文件，请到产出目录查看。</p>'; return; }
-          box.innerHTML=mdRender(f.content||"（文件为空）");
-        }).catch(e=>{ box.innerHTML='<p style="color:#a32d2d;">读取失败：'+esc(e.message)+'</p>'; });
+      // 2026-11-18 老黄：弹窗标题跟卡片标题走，改完标题一眼能对上
+      openMinutes(id,card.dataset.title||"纪要全文");
       return;
     }
     if(act==="dispatch_submit"){
@@ -3646,7 +3894,8 @@ setInterval(async()=>{
     // 追问可能在飞书侧被回答掉，队列不为空时也要跟着同步；
     // 但弹窗开着或有人正在填卡片时不要重建 DOM，免得打断输入。
     const noteOpen=document.getElementById("noteOverlay").classList.contains("show")
-                 ||document.getElementById("verifyOverlay").classList.contains("show");
+                 ||document.getElementById("verifyOverlay").classList.contains("show")
+                 ||document.getElementById("minutesOverlay").classList.contains("show");
     const ae=document.activeElement;
     const editing=ae&&/^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName||"");
     // 展开着原文时也别重绘（双保险；loadPending 内部已按数据 diff 跳过无谓重绘）

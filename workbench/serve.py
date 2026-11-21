@@ -13,17 +13,21 @@ v2 改进：
 - 响应头加 no-store，避免浏览器缓存旧页面
 """
 import datetime
+import html
 import json
 import os
+import re
 import shutil
 import socket
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import urllib.parse
 import urllib.request
 import webbrowser
+from pathlib import Path
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 
 BASE = os.path.dirname(os.path.abspath(__file__))
@@ -798,6 +802,458 @@ def read_req_output(rid):
             "guide": guide, "truncated": truncated}
 
 
+# ---------------------------------------------------------------------------
+# 纪要纠错（2026-11-21 老黄）：登记「错词→正确词」，一次同步改
+#   ① 会议纪要 md  ② 逐字转写稿 _原始素材.md  ③ 这条需求的 Q1..Qn 卡片文本
+# 写前整份备份到 output_dir/_纠错备份/<时间戳>/，改错可一键退回（只还原本条卡，
+# 不回滚其他卡在这期间做的分流/批阅状态）。_ 开头的目录不会混进产出列表。
+# ---------------------------------------------------------------------------
+
+_CORRECT_CARD_FIELDS = ("title", "questions", "draft", "dispatch", "material_brief",
+                        "retrieved_context", "transition_note", "redo_note")
+_CORRECT_SKIP_KEYS = {"id", "no", "route", "status", "kind", "created_at", "generated_at",
+                      "path", "file", "output_dir", "source_file", "source_req", "project_id",
+                      "project_name", "round", "round_max", "ask_source", "origin", "executor"}
+
+
+def _correct_pairs(body):
+    raw = body.get("pairs") or []
+    if not isinstance(raw, list):
+        raise ValueError("替换规则格式不对")
+    pairs = []
+    for x in raw:
+        if not isinstance(x, dict):
+            continue
+        a = str(x.get("from") or "").strip()
+        b = str(x.get("to") if x.get("to") is not None else "")
+        if a and a != b:
+            pairs.append((a, b))
+    if not pairs:
+        raise ValueError("至少填一条「旧词 → 新词」")
+    if len(pairs) > 30:
+        raise ValueError("一次最多 30 条替换规则")
+    return pairs
+
+
+def _correct_targets(body):
+    t = body.get("targets") if isinstance(body.get("targets"), dict) else {}
+    return {"minutes": bool(t.get("minutes", True)),
+            "transcript": bool(t.get("transcript", True)),
+            "cards": bool(t.get("cards", True))}
+
+
+def _correct_locate(rid):
+    da = _pipeline()
+    s = da._load(rid)
+    out = s.get("output_dir") or ""
+    minutes, transcript = "", ""
+    if out and os.path.isdir(out):
+        for root, dirs, names in os.walk(out):
+            dirs[:] = [d for d in dirs if not d.startswith("_")]   # 跳过 _纠错备份
+            for f in names:
+                p = os.path.join(root, f)
+                low = f.lower()
+                if not transcript and ("原始素材" in f or "转写" in f) and low.endswith(".md"):
+                    transcript = p
+                if not minutes and "会议纪要" in f and low.endswith((".md", ".txt")):
+                    minutes = p
+        if not minutes:
+            d = s.get("dispatch") or {}
+            cand = d.get("path") or (os.path.join(out, d["file"]) if d.get("file") else "")
+            if cand and os.path.isfile(cand):
+                minutes = cand
+    data = load_pending()
+    card, idx = None, -1
+    for i, it in enumerate(data.get("items") or []):
+        if it.get("id") == rid:
+            card, idx = it, i
+            break
+    return {"minutes": minutes, "transcript": transcript, "card": card, "idx": idx,
+            "pending": data, "out_dir": out, "session": s}
+
+
+def _replace_str(text, pairs):
+    n = 0
+    for a, b in pairs:
+        c = text.count(a)
+        if c:
+            text = text.replace(a, b)
+            n += c
+    return text, n
+
+
+def _walk_obj(obj, pairs, depth=0):
+    """递归替换对象里的字符串；结构性字段（id/no/route/path/file…）跳过。"""
+    if depth > 12:
+        return obj, 0
+    if isinstance(obj, str):
+        return _replace_str(obj, pairs)
+    if isinstance(obj, list):
+        total, out = 0, []
+        for v in obj:
+            nv, c = _walk_obj(v, pairs, depth + 1)
+            out.append(nv)
+            total += c
+        return out, total
+    if isinstance(obj, dict):
+        total, out = 0, {}
+        for k, v in obj.items():
+            if k in _CORRECT_SKIP_KEYS:
+                out[k] = v
+                continue
+            nv, c = _walk_obj(v, pairs, depth + 1)
+            out[k] = nv
+            total += c
+        return out, total
+    return obj, 0
+
+
+def _correct_card(card, pairs):
+    total, out = 0, dict(card)
+    for f in _CORRECT_CARD_FIELDS:
+        if f in out and isinstance(out[f], (str, dict, list)):
+            nv, c = _walk_obj(out[f], pairs)
+            out[f] = nv
+            total += c
+    return out, total
+
+
+def _card_strings(card):
+    found = []
+
+    def walk(o, depth=0):
+        if depth > 12:
+            return
+        if isinstance(o, str):
+            found.append(o)
+        elif isinstance(o, list):
+            for v in o:
+                walk(v, depth + 1)
+        elif isinstance(o, dict):
+            for k, v in o.items():
+                if k in _CORRECT_SKIP_KEYS:
+                    continue
+                walk(v, depth + 1)
+
+    for f in _CORRECT_CARD_FIELDS:
+        if f in card:
+            walk(card[f])
+    return found
+
+
+def _correct_stats(rid, pairs, targets, loc):
+    st = {"minutes": 0, "transcript": 0, "cards": 0}
+    per = [{"from": a, "to": b, "minutes": 0, "transcript": 0, "cards": 0} for a, b in pairs]
+    for key in ("minutes", "transcript"):
+        if not targets.get(key) or not loc.get(key):
+            continue
+        try:
+            with open(loc[key], encoding="utf-8", errors="replace") as f:
+                text = f.read()
+        except Exception:
+            continue
+        for i, (a, b) in enumerate(pairs):
+            c = text.count(a)
+            if c:
+                text = text.replace(a, b)
+                per[i][key] += c
+                st[key] += c
+    if targets.get("cards") and loc.get("card"):
+        strs = _card_strings(loc["card"])
+        for i, (a, b) in enumerate(pairs):
+            c = sum(s.count(a) for s in strs)
+            if c:
+                per[i]["cards"] += c
+                st["cards"] += c
+    return st, per
+
+
+def correct_preview(rid, pairs, targets):
+    loc = _correct_locate(rid)
+    st, per = _correct_stats(rid, pairs, targets, loc)
+    return {"ok": True, "id": rid, "stats": st, "per": per, "total": sum(st.values()),
+            "found": {"minutes": bool(loc["minutes"]), "transcript": bool(loc["transcript"]),
+                      "cards": bool(loc["card"])}}
+
+
+def correct_apply(rid, pairs, targets):
+    loc = _correct_locate(rid)
+    st, per = _correct_stats(rid, pairs, targets, loc)
+    out_dir = loc["out_dir"] or (os.path.dirname(loc["minutes"]) if loc["minutes"] else BASE)
+    ts = time.strftime("%Y%m%d-%H%M%S")
+    bdir = os.path.join(out_dir, "_纠错备份", ts)
+    os.makedirs(bdir, exist_ok=True)
+    meta = {"id": rid, "time": now_str(),
+            "pairs": [{"from": a, "to": b} for a, b in pairs],
+            "targets": targets, "stats": st, "files": {}}
+
+    for key in ("minutes", "transcript"):
+        path = loc.get(key)
+        if not targets.get(key) or not path or not os.path.isfile(path):
+            continue
+        with open(path, encoding="utf-8", errors="replace") as f:
+            old = f.read()
+        bak = os.path.join(bdir, key + ".md")
+        with open(bak, "w", encoding="utf-8") as f:
+            f.write(old)
+        new = old
+        for a, b in pairs:
+            new = new.replace(a, b)
+        tmp = path + ".correct-tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write(new)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+        meta["files"][key] = {"path": path, "backup": bak}
+
+    if targets.get("cards") and loc.get("card") and loc["idx"] >= 0:
+        card = loc["card"]
+        bak = os.path.join(bdir, "card.json")
+        with open(bak, "w", encoding="utf-8") as f:
+            json.dump(card, f, ensure_ascii=False, indent=2)
+        meta["files"]["cards"] = {"backup": bak}
+        s_bak = os.path.join(bdir, "session_dispatch.json")
+        old_sd = loc["session"].get("dispatch")
+        if isinstance(old_sd, dict):
+            with open(s_bak, "w", encoding="utf-8") as f:
+                json.dump(old_sd, f, ensure_ascii=False, indent=2)
+            meta["files"]["session_dispatch"] = {"backup": s_bak}
+        newcard, _ = _correct_card(card, pairs)
+        loc["pending"]["items"][loc["idx"]] = newcard
+        save_pending(loc["pending"])
+        if isinstance(old_sd, dict):
+            loc["session"]["dispatch"], _ = _walk_obj(old_sd, pairs)
+            loc["session"]["correction_note"] = now_str() + " 工作台纠错：" + \
+                "；".join(f"{a}→{b}" for a, b in pairs)
+            _pipeline()._save(loc["session"])
+
+    with open(os.path.join(bdir, "meta.json"), "w", encoding="utf-8") as f:
+        json.dump(meta, f, ensure_ascii=False, indent=2)
+    return {"ok": True, "id": rid, "stats": st, "per": per, "backup": ts,
+            "total": sum(st.values()),
+            "msg": f"已改 纪要 {st['minutes']} 处 / 转写 {st['transcript']} 处 / 卡片 {st['cards']} 处"}
+
+
+def correct_undo(rid, backup_id=""):
+    da = _pipeline()
+    out = da._load(rid).get("output_dir") or ""
+    base = os.path.join(out, "_纠错备份")
+    if backup_id:
+        if not re.fullmatch(r"\d{8}-\d{6}", str(backup_id)):
+            raise ValueError("备份编号不对")
+        bdir = os.path.join(base, str(backup_id))
+    else:
+        ds = [d for d in os.listdir(base)
+              if re.fullmatch(r"\d{8}-\d{6}", d)] if os.path.isdir(base) else []
+        if not ds:
+            raise ValueError("没有可退回的备份")
+        bdir = os.path.join(base, sorted(ds)[-1])
+    if not os.path.isdir(bdir):
+        raise ValueError("备份不存在：" + os.path.basename(bdir))
+    with open(os.path.join(bdir, "meta.json"), encoding="utf-8") as f:
+        meta = json.load(f)
+    restored = []
+    for key, info in (meta.get("files") or {}).items():
+        bak = info.get("backup") or ""
+        if not os.path.isfile(bak):
+            continue
+        if key in ("minutes", "transcript"):
+            path = info.get("path") or ""
+            root = os.path.abspath(out) + os.sep
+            if not path or not os.path.abspath(path).startswith(root):
+                continue    # 安全：目标必须落在产出目录内
+            with open(bak, encoding="utf-8") as f:
+                text = f.read()
+            tmp = path + ".undo-tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                f.write(text)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp, path)
+            restored.append(key)
+        elif key == "cards":
+            with open(bak, encoding="utf-8") as f:
+                card = json.load(f)
+            data = load_pending()
+            hit = False
+            for i, it in enumerate(data.get("items") or []):
+                if it.get("id") == rid:
+                    data["items"][i] = card
+                    hit = True
+                    break
+            if hit:
+                save_pending(data)
+                restored.append("cards")
+        elif key == "session_dispatch":
+            with open(bak, encoding="utf-8") as f:
+                sd = json.load(f)
+            s = da._load(rid)
+            s["dispatch"] = sd
+            s.pop("correction_note", None)
+            da._save(s)
+            restored.append("会话分流")
+    return {"ok": True, "restored": restored, "backup": os.path.basename(bdir),
+            "msg": "已退回：" + ("、".join(restored) if restored else "无可还原内容")}
+
+
+# ---------------------------------------------------------------------------
+# 纪要全文下载（2026-11-18 老黄：弹窗里要能直接下载 md / PDF）
+# PDF 走本机 Edge 无头打印，不往公用 Python 环境装任何包；中文由浏览器字体渲染。
+# ---------------------------------------------------------------------------
+
+_PDF_PAGE_CSS = """
+@page{size:A4;margin:16mm 14mm}
+body{font-family:"Microsoft YaHei","PingFang SC","SimSun",sans-serif;font-size:12px;
+  line-height:1.75;color:#222;word-break:break-word;overflow-wrap:anywhere}
+h1,h2,h3,h4{color:#1b4bb8;margin:12px 0 6px}
+h1{font-size:20px}h2{font-size:16px}h3{font-size:14px}h4{font-size:13px}
+p{margin:0 0 8px}
+ul,ol{padding-left:22px;margin:0 0 8px}
+table{width:100%;border-collapse:collapse;table-layout:fixed;margin:8px 0}
+th,td{border:1px solid #d9dee8;padding:5px 7px;font-size:11px;
+  word-break:break-word;overflow-wrap:anywhere}
+th{background:#f2f5fb;color:#39445a}
+blockquote{border-left:3px solid #9db8ef;background:#f7faff;padding:6px 10px;
+  margin:0 0 8px;color:#456}
+pre{white-space:pre-wrap;word-break:break-word;overflow-wrap:anywhere;
+  background:#f6f7fb;border:1px solid #e3e6ee;border-radius:6px;
+  padding:8px 10px;font-size:11px}
+code{font-family:Consolas,"Microsoft YaHei",monospace}
+hr{border:0;border-top:1px solid #d9dee8;margin:10px 0}
+"""
+
+
+def _md_inline(s):
+    s = html.escape(str(s), quote=False)
+    s = re.sub(r"\*\*(.+?)\*\*", r"<strong>\1</strong>", s)
+    s = re.sub(r"`([^`]+)`", r"<code>\1</code>", s)
+    return s
+
+
+def _md_is_block(line):
+    return bool(re.match(r"^(#{1,6}\s|```|\s*\|)", line)
+                or re.match(r"^\s*([-*+]\s|\d+[.、)]\s|>)", line))
+
+
+def md_to_print_html(src, title):
+    """轻量 Markdown → 打印用 HTML。只需覆盖纪要常见结构，不引第三方包。"""
+    lines = str(src or "").replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    out, i = [], 0
+
+    def cells(line):
+        return [c.strip() for c in line.strip().strip("|").split("|")]
+
+    def is_sep(line):
+        return bool(re.match(r"^\s*\|?(\s*:?-+:?\s*\|)+\s*:?-+:?\s*\|?\s*$", line))
+
+    while i < len(lines):
+        line = lines[i]
+        if line.startswith("```"):
+            buf, i = [], i + 1
+            while i < len(lines) and not lines[i].startswith("```"):
+                buf.append(lines[i]); i += 1
+            i += 1
+            out.append("<pre>" + html.escape("\n".join(buf), quote=False) + "</pre>")
+            continue
+        m = re.match(r"^(#{1,6})\s+(.*)$", line)
+        if m:
+            lv = len(m.group(1))
+            out.append(f"<h{lv}>{_md_inline(m.group(2))}</h{lv}>"); i += 1; continue
+        if re.match(r"^\s*\|", line) and i + 1 < len(lines) and is_sep(lines[i + 1]):
+            head, i = cells(line), i + 2
+            rows = []
+            while i < len(lines) and re.match(r"^\s*\|", lines[i]) and not is_sep(lines[i]):
+                rows.append(cells(lines[i])); i += 1
+            out.append("<table><thead><tr>"
+                       + "".join(f"<th>{_md_inline(c)}</th>" for c in head)
+                       + "</tr></thead><tbody>"
+                       + "".join("<tr>" + "".join(f"<td>{_md_inline(r[k] if k < len(r) else '')}</td>"
+                                                  for k in range(len(head))) + "</tr>" for r in rows)
+                       + "</tbody></table>")
+            continue
+        if re.match(r"^\s*([-*+]\s|\d+[.、)]\s)", line):
+            ordered = bool(re.match(r"^\s*\d+[.、)]\s", line))
+            tag = "ol" if ordered else "ul"
+            buf = []
+            while i < len(lines) and re.match(r"^\s*([-*+]\s|\d+[.、)]\s)", lines[i]):
+                buf.append(re.sub(r"^\s*([-*+]|\d+[.、)])\s+", "", lines[i])); i += 1
+            out.append(f"<{tag}>" + "".join(f"<li>{_md_inline(x)}</li>" for x in buf) + f"</{tag}>")
+            continue
+        if line.strip().startswith(">"):
+            buf = []
+            while i < len(lines) and lines[i].strip().startswith(">"):
+                buf.append(lines[i].strip().lstrip(">").strip()); i += 1
+            out.append("<blockquote>" + "<br>".join(_md_inline(x) for x in buf) + "</blockquote>")
+            continue
+        if re.match(r"^(-{3,}|\*{3,}|_{3,})\s*$", line.strip()):
+            out.append("<hr>"); i += 1; continue
+        if not line.strip():
+            i += 1; continue
+        buf = [line]; i += 1
+        while i < len(lines) and lines[i].strip() and not _md_is_block(lines[i]):
+            buf.append(lines[i]); i += 1
+        out.append("<p>" + "<br>".join(_md_inline(x) for x in buf) + "</p>")
+
+    return ("<!doctype html><html lang='zh-CN'><head><meta charset='utf-8'><title>"
+            + html.escape(str(title or "纪要"), quote=True)
+            + "</title><style>" + _PDF_PAGE_CSS + "</style></head><body>"
+            + "".join(out) + "</body></html>")
+
+
+def _edge_exe():
+    for p in (r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+              r"C:\Program Files\Microsoft\Edge\Application\msedge.exe"):
+        if os.path.exists(p):
+            return p
+    return shutil.which("msedge") or shutil.which("msedge.exe")
+
+
+def build_minutes_pdf(rid):
+    """把某份纪要的 Markdown 渲染成 PDF 字节，返回 (bytes, 原文件名)。"""
+    j = read_req_output(rid)
+    files = j.get("files") or []
+    wanted = ""
+    try:
+        d = load_pending()
+        for x in d.get("items", []):
+            if x.get("id") == rid:
+                wanted = ((x.get("dispatch") or {}).get("file") or "")
+                break
+    except Exception:
+        pass
+    cands = [x for x in files if x.get("path")
+             and os.path.splitext(x.get("name") or "")[1].lower() in (".md", ".txt")]
+    f = next((x for x in cands if x.get("name") == wanted), None)
+    f = f or (cands[0] if cands else None)
+    if not f:
+        raise RuntimeError("这份纪要没有可下载的 Markdown 原文")
+    with open(f["path"], encoding="utf-8", errors="replace") as fh:
+        src = fh.read()
+    edge = _edge_exe()
+    if not edge:
+        raise RuntimeError("找不到本机 Edge，无法生成 PDF")
+    tmp = tempfile.mkdtemp(prefix="wb_minutes_pdf_")
+    try:
+        hp = os.path.join(tmp, "minutes.html")
+        pp = os.path.join(tmp, "minutes.pdf")
+        with open(hp, "w", encoding="utf-8") as fh:
+            fh.write(md_to_print_html(src, os.path.basename(f["path"])))
+        cmd = [edge, "--headless", "--disable-gpu", "--no-first-run",
+               "--no-default-browser-check", "--no-pdf-header-footer",
+               "--user-data-dir=" + os.path.join(tmp, "profile"),
+               "--print-to-pdf=" + pp, Path(hp).as_uri()]
+        flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        r = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                           timeout=90, creationflags=flags)
+        if r.returncode != 0 or not os.path.exists(pp) or os.path.getsize(pp) < 100:
+            raise RuntimeError("Edge 生成 PDF 失败（返回码 " + str(r.returncode) + "）")
+        with open(pp, "rb") as fh:
+            return fh.read(), os.path.basename(f["path"])
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 def read_req_file(rid, fname):
     """读单个产出文件全文（HTML 审阅版预览用，不截断）。
 
@@ -1044,10 +1500,39 @@ def handle_task_to_req(req):
     return {"ok": True, "id": s["id"], "task_id": tid}
 
 
+def _sync_minutes_title(rid, title):
+    """改标题时同步纪要正文第一行 H1，避免卡片变了、文档里还是旧名字。
+
+    只碰第一行标题，不动正文、来源行、需求编号；找不到纪要文件就静默跳过。
+    """
+    try:
+        s = _pipeline()._load(rid)
+    except Exception:
+        return False
+    p = s.get("digest_path") or ""
+    if not p or not os.path.isfile(p):
+        return False
+    try:
+        with open(p, encoding="utf-8", errors="replace") as fh:
+            lines = fh.readlines()
+        if not lines or not lines[0].startswith("# "):
+            return False
+        eol = "\r\n" if lines[0].endswith("\r\n") else ("\n" if lines[0].endswith("\n") else "")
+        lines[0] = "# " + title + eol
+        with open(p, "w", encoding="utf-8", newline="") as fh:
+            fh.writelines(lines)
+        s["minutes_title_synced_at"] = now_str()
+        _pipeline()._save(s)
+        return True
+    except Exception:
+        return False
+
+
 def handle_req_title(req):
     """追问卡上就地改标题（老黄 17:37：一条录音生成就立刻改标题，加深记忆）。
 
     只改标题，不动状态、不重跑模型、不重新生成卡片。
+    2026-11-18：分流卡的纪要正文 H1 同步跟着改。
     """
     rid = (req.get("id") or "").strip()
     title = (req.get("title") or "").strip()[:60]
@@ -1059,6 +1544,7 @@ def handle_req_title(req):
     # 只有台账里的一条展示记录，所以「找得到台账」就算合法，不再强制 REQ- 前缀。
     if hit is None and not rid.startswith("REQ-"):
         raise ValueError("没找到这条记录")
+    synced = False
     if rid.startswith("REQ-"):
         da = _pipeline()
         try:
@@ -1070,12 +1556,13 @@ def handle_req_title(req):
             s["title_edited_by"] = "老黄"
             s["title_edited_at"] = now_str()
             da._save(s)
+            synced = _sync_minutes_title(rid, title)
     if hit is not None:
         hit["title"] = title
         if isinstance(hit.get("draft"), dict):
             hit["draft"]["title"] = title
         save_pending(data)
-    return {"ok": True, "id": rid, "title": title}
+    return {"ok": True, "id": rid, "title": title, "minutes_synced": synced}
 
 
 def handle_verify(req):
@@ -1239,11 +1726,74 @@ class Handler(SimpleHTTPRequestHandler):
                 self._send_json({"ok": False, "error": str(e),
                                  "items": [], "summary": {}}, 500)
             return
+        if p == "/api/correct_preview":
+            # 2026-11-21 老黄：纠错前先预览「旧词→新词」会在三处各命中几处（只读）
+            try:
+                q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+                rid = (q.get("id") or [""])[0]
+                if not rid.startswith("REQ-"):
+                    raise ValueError("需求编号不对")
+                pairs_raw = json.loads((q.get("pairs") or ["[]"])[0])
+                t = json.loads((q.get("targets") or ["{}"])[0])
+                pairs = [(str(x.get("from") or "").strip(),
+                          str(x.get("to") if x.get("to") is not None else ""))
+                         for x in pairs_raw if isinstance(x, dict)]
+                pairs = [(a, b) for a, b in pairs if a and a != b]
+                if not pairs:
+                    raise ValueError("至少填一条「旧词 → 新词」，且两者不能相同")
+                self._send_json(correct_preview(rid, pairs, t))
+            except Exception as e:
+                self._send_json({"ok": False, "error": str(e)}, 400)
+            return
+        if p == "/api/correct_history":
+            # 退回用：列这条需求最近的纠错备份（含每组替换词）
+            try:
+                q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+                rid = (q.get("id") or [""])[0]
+                if not rid.startswith("REQ-"):
+                    raise ValueError("需求编号不对")
+                out = _pipeline()._load(rid).get("output_dir") or ""
+                base = os.path.join(out, "_纠错备份")
+                rows = []
+                if os.path.isdir(base):
+                    for d in sorted(os.listdir(base), reverse=True):
+                        if not re.fullmatch(r"\d{8}-\d{6}", d):
+                            continue
+                        mf = os.path.join(base, d, "meta.json")
+                        if not os.path.isfile(mf):
+                            continue
+                        with open(mf, encoding="utf-8") as f:
+                            m = json.load(f)
+                        rows.append({"backup": d, "time": m.get("time", ""),
+                                     "pairs": m.get("pairs", []), "stats": m.get("stats", {})})
+                self._send_json({"ok": True, "history": rows[:10]})
+            except Exception as e:
+                self._send_json({"ok": False, "error": str(e)}, 400)
+            return
         if p == "/api/req_output":
             try:
                 q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
                 rid = (q.get("id") or [""])[0]
                 self._send_json(read_req_output(rid))
+            except Exception as e:
+                self._send_json({"ok": False, "error": str(e)}, 400)
+            return
+        if p == "/api/req_output_pdf":
+            # 2026-11-18 老黄：全文弹窗里一键下载 PDF（Edge 无头打印，中文不乱码）
+            try:
+                q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+                rid = (q.get("id") or [""])[0]
+                data, fname = build_minutes_pdf(rid)
+                base = os.path.splitext(os.path.basename(fname))[0] or "纪要"
+                safe = "".join(c for c in base if c not in '\\/:*?"<>|')[:100] or "纪要"
+                self.send_response(200)
+                self.send_header("Content-Type", "application/pdf")
+                self.send_header("Content-Length", str(len(data)))
+                self.send_header("Content-Disposition",
+                                 "attachment; filename=minutes.pdf; filename*=UTF-8''"
+                                 + urllib.parse.quote(safe + ".pdf"))
+                self.end_headers()
+                self.wfile.write(data)
             except Exception as e:
                 self._send_json({"ok": False, "error": str(e)}, 400)
             return
@@ -1332,6 +1882,23 @@ class Handler(SimpleHTTPRequestHandler):
 
     def do_POST(self):
         p = urllib.parse.urlparse(self.path).path
+        if p in ("/api/correct_apply", "/api/correct_undo"):
+            # 2026-11-21 老黄：纠错执行 / 一键退回
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+                body = json.loads(self.rfile.read(n).decode("utf-8") or "{}")
+                rid = str(body.get("id") or "")
+                if not rid.startswith("REQ-"):
+                    raise ValueError("需求编号不对")
+                if p == "/api/correct_apply":
+                    pairs = _correct_pairs(body)
+                    targets = _correct_targets(body)
+                    self._send_json(correct_apply(rid, pairs, targets))
+                else:
+                    self._send_json(correct_undo(rid, str(body.get("backup") or "")))
+            except Exception as e:
+                self._send_json({"ok": False, "error": str(e)}, 400)
+            return
         if p == "/api/pipeline_config":
             # 后台设置保存：key 留空 = 不改；白名单字段 + 原子写 + 写前备份
             try:
