@@ -24,6 +24,7 @@
 
 import json
 import os
+import random
 import re
 import shutil
 import socket
@@ -633,6 +634,24 @@ def _volc_result_to_text(data):
     return "\n".join(lines).strip()
 
 
+def _lexicon_text(text, name):
+    """2026-11-24 老黄：新转写回填后按确认过的词表纠一遍，再进纪要。
+
+    缓存原稿保持不动（可追溯），只把纠后文本交给下游；停用规则即可退回。
+    词表模块缺失/报错不吞件，按原稿继续。
+    """
+    try:
+        import transcript_lexicon
+        new, hits = transcript_lexicon.apply_and_log(text, name)
+        if hits:
+            log(f"转写词表自动纠（{name}）：" + "、".join(
+                f'{h["from"]}→{h["to"]}×{h["count"]}' for h in hits[:8]))
+        return new
+    except Exception as e:
+        log(f"转写词表应用异常（按原稿继续）：{name}｜{e}")
+        return text
+
+
 def transcribe_audio(path):
     """音频/视频入口：转写并缓存。成功返回文本，失败返回 None（文件已移 _待人工 并弹窗）。
     缓存在 _转写缓存/<文件名>.md——LLM 分析失败文件回 inbox 重试时，不重复计费转写。"""
@@ -646,7 +665,7 @@ def transcribe_audio(path):
                 text = f.read().strip()
             if text:
                 log(f"命中转写缓存，跳过重复转写：{name}")
-                return text
+                return _lexicon_text(text, name)
         except OSError:
             pass
     # 重发同一份录音但改了文件名（微信/飞书转发常改名）→ 认音频指纹，
@@ -657,7 +676,7 @@ def transcribe_audio(path):
         if reused:
             text, by = reused
             log(f"重发录音复用历史转写稿（{by}），跳过重复转写：{name}")
-            return text
+            return _lexicon_text(text, name)
     except Exception as e:
         log(f"录音重发检查异常（不影响正常转写）：{name}｜{e}")
     provider = load_asr_provider()
@@ -693,8 +712,8 @@ def transcribe_audio(path):
                 raise RuntimeError("转写结果为空")
             log(f"转写完成（百炼）：{name} → {len(text)} 字")
         with open(cache, "w", encoding="utf-8") as f:
-            f.write(text)
-        return text
+            f.write(text)          # 缓存写原稿，纠后文本只交给下游
+        return _lexicon_text(text, name)
     except Exception as e:
         log(f"转写失败：{name}｜{e}")
         _move_manual(path, str(e)[:80])
@@ -840,6 +859,47 @@ def detect_origin(path):
     except Exception:
         pass
     return "inbox"
+
+
+def push_lex_confirm(src_name, candidates):
+    """转写命中候选词表规则 → 推一张确认卡到工作台追问队列（不阻塞转写链路）。
+
+    卡片 kind=lex_confirm，与 REQ- 需求卡分开；status=pending，
+    老黄点「启用」由工作台 /api/lex_confirm 落 active 并回写留档。
+    """
+    pending = os.path.join(WORKBENCH, "pending_review.json")
+    if not os.path.exists(pending) or not candidates:
+        return False
+    try:
+        with open(pending, encoding="utf-8") as f:
+            d = json.load(f)
+        items = d.setdefault("items", [])
+        # 同一来源的未处理确认卡不重复推（重试幂等）
+        if any(x.get("kind") == "lex_confirm" and x.get("status") == "pending"
+               and x.get("source_file") == src_name for x in items):
+            return False
+        cid = "LEX-" + datetime.now().strftime("%Y%m%d%H%M%S") + \
+              "".join(random.choice("abcdefghijklmnopqrstuvwxyz") for _ in range(3))
+        items.append({
+            "id": cid,
+            "kind": "lex_confirm",
+            "status": "pending",
+            "created_at": datetime.now().strftime("%Y-%m-%d %H:%M"),
+            "source_file": src_name,
+            "origin": "pipeline",
+            "title": f"转写词表待确认 · {os.path.splitext(src_name)[0]}",
+            "candidates": candidates,
+            "review": None,
+        })
+        tmp = pending + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(d, f, ensure_ascii=False, indent=2)
+        os.replace(tmp, pending)
+        log(f"转写词表确认卡已推工作台：{cid}（{src_name}，{len(candidates)} 条候选）")
+        return True
+    except Exception as e:
+        log(f"转写词表确认卡推送失败（不影响转写）：{src_name}｜{e}")
+        return False
 
 
 def push_to_pending(j, src_name, origin="inbox"):
@@ -1008,8 +1068,10 @@ def mirror_to_ob(content, src_name, report_path, j, registered):
 
 
 def _builtin_gate(path):
-    """内置转写优先门（2026-11-12 方案2）：'wait'=排队等 WorkBuddy 自动化回填，
-    'proceed'=走原 API 转写（豆包/百炼兜底）。不吞件：超时/失败一律放行兜底。"""
+    """内置转写门（2026-11-24 老黄拍板改造）：心跳扫到录音就当场进入转写闭环，
+    不再排队傻等自动化。内置缓存命中仍优先用缓存；没命中就走 API 转写（豆包/火山）。
+    40 分钟 timeout 配置保持原样不动，只作为历史字段保留，心跳不再等它。
+    """
     try:
         import builtin_asr
     except Exception:
@@ -1021,19 +1083,14 @@ def _builtin_gate(path):
     if st == "done":
         return "proceed"          # 自动化已回填缓存，transcribe_audio 直接命中
     if st is None:
-        builtin_asr.enqueue(path)
-        log(f"已排队内置转写（等 WorkBuddy 自动化回填）：{name}")
-        feishu_push(f"已收到录音素材：{name}，优先走内置转写（一般十几分钟内回填），"
-                    f"转写完成后自动出纪要")
-        return "wait"
+        builtin_asr.enqueue(path)  # 留痕；转写成功后 mark_settled 会移入 _done
+        log(f"录音进门，内置缓存未就绪，立即进入转写闭环：{name}")
+        return "proceed"
     if st == "pending":
-        if builtin_asr.is_timeout(path):
-            log(f"内置转写排队超时（>{builtin_asr.timeout_minutes():.0f} 分钟），落豆包兜底：{name}")
-            return "proceed"
-        return "wait"
+        log(f"排队中的录音立即进入转写闭环：{name}")
+        return "proceed"
     if st == "failed":
-        log(f"内置转写失败（{builtin_asr.fail_reason(path)}），落豆包兜底：{name}")
-        feishu_push(f"录音「{name}」内置转写失败，已自动转豆包兜底，不耽误出纪要")
+        log(f"内置转写失败（{builtin_asr.fail_reason(path)}），走转写闭环：{name}")
         return "proceed"
     return "proceed"
 
@@ -1042,8 +1099,8 @@ def process(path):
     name = os.path.basename(path)
     is_audio = name.lower().endswith(AUDIO_EXT)
     dedup = None
-    if is_audio and _builtin_gate(path) == "wait":
-        return  # 排队等内置转写回填，下轮再走分析链
+    if is_audio:
+        _builtin_gate(path)  # 缓存命中优先；没命中就当场走下面的 API 转写，不再等
     log(f"发现新入库：{name}")
     # 收到素材即时反馈（2026-11-05 老黄要求：收件要有回音）
     if is_audio:
@@ -1090,6 +1147,14 @@ def process(path):
                 move_done(path)
                 return
             dedup = None  # 挂靠没成，按新录音正常入库
+        # 转写命中候选词表规则 → 推确认卡到追问队列（按原稿继续走，不阻塞）
+        try:
+            import transcript_lexicon
+            cands = transcript_lexicon.detect_candidates(content)
+            if cands:
+                push_lex_confirm(name, cands)
+        except Exception as e:
+            log(f"转写词表候选检测异常（不影响分析）：{name}｜{e}")
         # 转写稿单独留档（分析版），原始音频照常归档，方便回听核对
         # 同一文件重试时复用同一份留档名，避免分析版堆重复文件
         try:
@@ -1813,14 +1878,7 @@ def scan_once():
         if name.startswith("~") or not name.lower().endswith(SUPPORTED_EXT):
             continue
         if name.lower().endswith(AUDIO_EXT) and _audio_needs_asr(p):
-            # 内置优先排队中（未超时）的音频不占 API 转写预算、不空转 process
-            try:
-                import builtin_asr
-                if (builtin_asr.enabled() and builtin_asr.state(p) == "pending"
-                        and not builtin_asr.is_timeout(p)):
-                    continue
-            except Exception:
-                pass
+            # 2026-11-24：pending 不再跳过，心跳扫到就当场转写；每轮限额只防指令通道被堵
             if budget <= 0:
                 deferred += 1
                 continue

@@ -1340,6 +1340,14 @@ def _pipeline():
     return demand_agent
 
 
+def _lexicon():
+    """转写词表模块（确认卡落规则用；不再提供词表管理 UI）"""
+    if PIPELINE_DIR not in sys.path:
+        sys.path.insert(0, PIPELINE_DIR)
+    import transcript_lexicon
+    return transcript_lexicon
+
+
 def _regen_worker(rid):
     """workbuddy 补出稿：0 产出的批阅卡重新出稿并刷新台账（后台线程跑）"""
     # 它不改会话状态（避免失败时把单子卡死在 executing），所以在「执行中」
@@ -1591,6 +1599,56 @@ def handle_verify(req):
             # 答复要当场弹给老黄看（2026-11-09 15:36：只写进卡片他找不到），
             # 连「依据哪几份文档」一起回，让他能判断这话可信不可信。
             "files": rec.get("files") or []}
+
+
+def handle_lex_confirm(req):
+    """转写词表确认卡：点「启用」把候选规则落 active，卡片归档。
+
+    auto_ok=False 的护栏规则必须 force=True 才落，避免误点改反转写内容。
+    不改转写缓存原稿（可追溯）；本次纪要不动，启用后下一次命中即生效。
+    """
+    cid = str(req.get("id") or "")
+    rule_id = str(req.get("rule_id") or "")
+    force = bool(req.get("force"))
+    if not cid.startswith("LEX-") or not rule_id:
+        raise ValueError("确认卡 id 或规则 id 不合法")
+    data = load_pending()
+    card = next((x for x in data.get("items", []) if x.get("id") == cid), None)
+    if not card or card.get("kind") != "lex_confirm":
+        raise ValueError("找不到这张词表确认卡")
+    if card.get("status") != "pending":
+        raise ValueError("这张卡已经处理过了")
+    lex = _lexicon()
+    if force:
+        res = lex.confirm_force(rule_id)
+    else:
+        res = lex.set_status(rule_id, "active")
+    if not res.get("ok"):
+        return res
+    card["status"] = "archived"
+    card["review"] = {"action": "enabled" if not force else "force_enabled",
+                      "at": time.strftime("%Y-%m-%d %H:%M"),
+                      "note": f"已启用规则 {rule_id}", "source": "workbench"}
+    with open(PENDING, "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False, indent=2)
+    return {"ok": True, "msg": "规则已启用，下一次转写命中即生效；本次纪要未改动"}
+
+
+def handle_lex_dismiss(req):
+    """忽略词表确认卡：只归档，不改规则。"""
+    cid = str(req.get("id") or "")
+    if not cid.startswith("LEX-"):
+        raise ValueError("确认卡 id 不合法")
+    data = load_pending()
+    card = next((x for x in data.get("items", []) if x.get("id") == cid), None)
+    if not card or card.get("kind") != "lex_confirm":
+        raise ValueError("找不到这张词表确认卡")
+    card["status"] = "archived"
+    card["review"] = {"action": "dismiss", "at": time.strftime("%Y-%m-%d %H:%M"),
+                      "note": "忽略，规则保持候选", "source": "workbench"}
+    with open(PENDING, "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False, indent=2)
+    return {"ok": True}
 
 
 def handle_review(req):
@@ -1964,6 +2022,16 @@ class Handler(SimpleHTTPRequestHandler):
                     raise ValueError("附件太大（单次最多 40MB），请改发飞书群或微信 claw")
                 req = json.loads(self.rfile.read(n).decode("utf-8"))
                 self._send_json(handle_answer(req))
+            except Exception as e:
+                self._send_json({"ok": False, "error": str(e)}, 400)
+            return
+        if p in ("/api/lex_confirm", "/api/lex_dismiss"):
+            try:
+                n = int(self.headers.get("Content-Length", 0))
+                if n <= 0 or n > 64 * 1024:
+                    raise ValueError("请求不合法")
+                fn = handle_lex_confirm if p == "/api/lex_confirm" else handle_lex_dismiss
+                self._send_json(fn(json.loads(self.rfile.read(n).decode("utf-8"))))
             except Exception as e:
                 self._send_json({"ok": False, "error": str(e)}, 400)
             return

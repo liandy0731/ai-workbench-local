@@ -12,10 +12,12 @@ r"""飞书长连接守护（阶段2 双向通道的「进」方向）
   - 消息不含编号 → 自动挂到最近一个「asking」状态的会话，作为回答
 由 watcher.py 以守护线程拉起，随心跳共存亡；本文件也可单独运行调试。
 """
+import hashlib
 import json
 import os
 import re
 import sys
+import threading
 from datetime import datetime
 
 BASE = os.path.dirname(os.path.abspath(__file__))
@@ -183,16 +185,58 @@ def _api():
 # watcher.pull_from_extra 下一轮会自动 read_text（PDF 抽正文 / 图片 OCR）并入库。
 CLAW_RAW_INBOX = r"D:\WorkBuddy\Claw\inbox\待归属\_原始"
 
+# 录音内容指纹台账（2026-11-24 老黄要求）：完全相同的录音不重复落盘、不进转写队列。
+# 按内容 MD5 判定，与文件名无关；只对音频生效，PDF/图片仍按原逻辑处理。
+AUDIO_FP_LEDGER = os.path.join(BASE, "_飞书录音指纹.json")
+_fp_lock = threading.Lock()
+
+
+def _load_audio_ledger():
+    try:
+        with open(AUDIO_FP_LEDGER, encoding="utf-8") as f:
+            return json.load(f)
+    except Exception:
+        return {}
+
+
+def _save_audio_ledger(ledger):
+    tmp = AUDIO_FP_LEDGER + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(ledger, f, ensure_ascii=False, indent=2)
+    os.replace(tmp, AUDIO_FP_LEDGER)
+
+
+def _dup_audio(data, safe, message_id):
+    """返回重复记录 dict（已发过）；新音频顺手登记并返回 None。台账异常一律放行，不吞件。"""
+    if not str(safe).lower().endswith(watcher.AUDIO_EXT):
+        return None
+    try:
+        md5 = hashlib.md5(data).hexdigest()
+        with _fp_lock:
+            ledger = _load_audio_ledger()
+            hit = ledger.get(md5)
+            if hit:
+                return hit
+            ledger[md5] = {
+                "name": safe,
+                "first_seen": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                "message_id": message_id or "",
+            }
+            _save_audio_ledger(ledger)
+    except Exception as e:
+        watcher.log(f"[feishu_link] 录音指纹台账异常（按新录音放行）：{e}")
+    return None
+
 
 def _download_resource(message_id, file_key, rtype, filename):
-    """下载飞书消息里的文件/图片 → 素材库 _原始 目录。返回 (落盘路径, 错误)"""
+    """下载飞书消息里的文件/图片 → 素材库 _原始 目录。返回 (落盘路径, 错误, 重复记录)"""
     from lark_oapi.api.im.v1 import GetMessageResourceRequest
     try:
         req = (GetMessageResourceRequest.builder()
                .message_id(message_id).file_key(file_key).type(rtype).build())
         resp = _api().im.v1.message_resource.get(req)
         if not resp.success():
-            return None, f"{resp.code} {resp.msg}"[:200]
+            return None, f"{resp.code} {resp.msg}"[:200], None
         data = None
         if getattr(resp, "file", None) is not None:
             try:
@@ -202,21 +246,32 @@ def _download_resource(message_id, file_key, rtype, filename):
         if not data:
             data = getattr(getattr(resp, "raw", None), "content", None)
         if not data:
-            return None, "接口返回空文件"
+            return None, "接口返回空文件", None
         name = getattr(resp, "file_name", None) or filename or "附件"
         safe = re.sub(r'[\\/:*?"<>|\r\n]', "_", os.path.basename(str(name)))[:120]
         # 图片消息常没有文件名；没有可识别后缀会被 read_text 当二进制丢进 _待人工
         if not safe.lower().endswith(watcher.SUPPORTED_EXT):
             safe += ".jpg" if rtype == "image" else ".pdf"
+        dup = _dup_audio(data, safe, message_id)
+        if dup:
+            watcher.log(f"[feishu_link] 重复录音已拦截（不落盘/不排队）：{safe}｜"
+                        f"首次 {dup.get('first_seen')}｜首次消息 {dup.get('message_id')}")
+            return None, "", dup
         os.makedirs(CLAW_RAW_INBOX, exist_ok=True)
         stamp = datetime.now().strftime("%Y-%m-%d_%H%M%S")
         path = os.path.join(CLAW_RAW_INBOX, f"{stamp}_{safe}")
+        # 同一秒收到同名但内容不同的附件，不能互相覆盖
+        if os.path.exists(path):
+            n = 2
+            while os.path.exists(os.path.join(CLAW_RAW_INBOX, f"{stamp}_{n}_{safe}")):
+                n += 1
+            path = os.path.join(CLAW_RAW_INBOX, f"{stamp}_{n}_{safe}")
         with open(path, "wb") as f:
             f.write(data)
         watcher.log(f"[feishu_link] 飞书附件已落盘：{os.path.basename(path)}（{len(data)} 字节）")
-        return path, ""
+        return path, "", None
     except Exception as e:
-        return None, str(e)[:200]
+        return None, str(e)[:200], None
 
 
 def _reply(text, chat_type="p2p", chat_id=None, open_id=None):
@@ -436,15 +491,24 @@ def _on_event(data: P2ImMessageReceiveV1):
                 key = c.get("image_key") if is_img else c.get("file_key")
                 fname = (c.get("file_name")
                          or (f"飞书图片_{str(msg.message_id)[-8:]}.jpg" if is_img else "附件"))
-                path, err = "", ""
+                path, err, dup = "", "", None
                 if key and msg.message_id:
-                    path, err = _download_resource(
+                    path, err, dup = _download_resource(
                         msg.message_id, key, "image" if is_img else "file", fname)
-                if path:
+                if dup:
+                    _reply(
+                        f"这份录音已经发过了，内容完全一样，就不再重复落盘和转写了。\n"
+                        f"文件名：{dup.get('name') or fname}\n"
+                        f"首次收到：{dup.get('first_seen') or '—'}\n"
+                        f"若确实要重新处理，回我一句说明就行。",
+                        chat_type=msg.chat_type, chat_id=msg.chat_id, open_id=open_id)
+                elif path:
                     watcher.log(f"[feishu_link] 附件接入成功：{fname} → {os.path.basename(path)}")
                     _reply(
-                        f"已收到「{fname}」并存进素材库。下一轮心跳（5 分钟内）自动解析："
-                        f"PDF 抽正文、图片走 OCR，然后作为一条新素材入库。\n"
+                        f"已收到「{fname}」并存进素材库。\n"
+                        f"录音：先排队等内置转写，回填后自动出纪要；排队超时会自动转兜底引擎，不会丢件"
+                        f"（不是心跳 5 分钟内就出结果）。\n"
+                        f"PDF/图片：下一轮心跳（5 分钟内）自动解析。\n"
                         f"注意：它会单独建一条需求，暂时不会自动并到已有需求上"
                         f"（要合并跟我说一声，我来挂）。",
                         chat_type=msg.chat_type, chat_id=msg.chat_id, open_id=open_id)
