@@ -49,7 +49,7 @@ def items():
 
 def session(status="asking", title="测试需求"):
     return {"id": "REQ-20261107-TEST01", "status": status, "title": title,
-            "source_file": "claw_待归属_测试录音.m4a", "project": "超哥需求",
+            "source_file": "claw_待归属_测试录音.m4a", "project": "需求流水线",
             "round": 2, "questions": ["交付物到底要几页？", "截止时间按哪版？", "要不要附原始数据？"],
             "material_gap": "原文提到 2 个附件，本次只收到文件名",
             "draft": {"背景": "录音里提到要做一份汇报", "要做的事": "整理成文",

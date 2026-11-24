@@ -672,7 +672,7 @@ def _sync_workbench(s, kind, output_files=None):
             received_at=s.get("created_at") or entry.get("created_at") or "",
             span=(entry.get("material_brief") or {}).get("span", ""))
         # 2026-11-11 C2：项目主轴只认 data.json；会话没 project_id 时沿用旧值兼容存量，
-        # 但不再无条件写死「超哥需求」（以前模型判的项目名就是在这里被丢掉的）。
+        # 但不再无条件写死「需求流水线」（以前模型判的项目名就是在这里被丢掉的）。
         entry["project_id"] = s.get("project_id") or ""
         entry["project_name"] = project_bridge.display(s, entry)
         entry["intake"] = (s.get("intake_suggest") if kind == "req_intake"

@@ -274,14 +274,14 @@ def _mirror_ob(cfg, item, report_path):
         with open(src_path, encoding="utf-8", errors="replace") as f:
             body = f.read()
         with open(os.path.join(raw_dir, base + ".md"), "w", encoding="utf-8") as f:
-            f.write(f"---\ndate: {now_str()}\nsource: {src_name}\ntype: 超哥需求-原始素材\n---\n\n{body}")
+            f.write(f"---\ndate: {now_str()}\nsource: {src_name}\ntype: 需求流水线-原始素材\n---\n\n{body}")
 
     shutil.copy2(report_path, os.path.join(rep_dir, base + ".md"))
 
     d = item.get("draft") or {}
     if not os.path.exists(ledger):
         with open(ledger, "w", encoding="utf-8") as f:
-            f.write("# 超哥需求台账\n\n> 流水线自动追加，勿手改结构；详情见「分析报告」「原始素材」\n\n")
+            f.write("# 需求流水线台账\n\n> 流水线自动追加，勿手改结构；详情见「分析报告」「原始素材」\n\n")
     with open(ledger, "a", encoding="utf-8") as f:
         f.write(
             f"- {now_str()}｜[[{base}]]｜{d.get('title', '')}｜{d.get('project', '')}"
@@ -332,7 +332,7 @@ def finalize_rejected(item):
             ledger = os.path.join(ob, "台账.md")
             if not os.path.exists(ledger):
                 with open(ledger, "w", encoding="utf-8") as f:
-                    f.write("# 超哥需求台账\n\n> 流水线自动追加，勿手改结构；详情见「分析报告」「原始素材」\n\n")
+                    f.write("# 需求流水线台账\n\n> 流水线自动追加，勿手改结构；详情见「分析报告」「原始素材」\n\n")
             with open(ledger, "a", encoding="utf-8") as f:
                 f.write(f"- {now_str()}｜{d.get('title', '')}｜已驳回｜原因：{reason}｜来源：{src}\n")
             notes.append("OB 台账已留痕")

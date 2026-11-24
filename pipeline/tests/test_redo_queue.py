@@ -57,7 +57,7 @@ def card(rid):
 
 def make_session(rid, status="待批阅"):
     s = {"id": rid, "status": status, "title": "重做队列测试需求",
-         "source_file": "claw_待归属_测试录音.m4a", "project": "超哥需求",
+         "source_file": "claw_待归属_测试录音.m4a", "project": "需求流水线",
          "round": 1, "questions": [], "material": "[00:12] 说话人1：这里讨论纪要口径。",
          "material_gap": "", "output_dir": None, "answer_count": 1,
          "last_answer_route": "minutes", "last_answer_round": 1,

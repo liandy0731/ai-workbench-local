@@ -71,7 +71,7 @@ def card(rid):
 
 def session(rid="REQ-20261107-REF01", **kw):
     s = {"id": rid, "status": "asking", "title": "追问优化测试",
-         "source_file": "2026年11月04日 14点11分.m4a", "project": "超哥需求",
+         "source_file": "2026年11月04日 14点11分.m4a", "project": "需求流水线",
          "round": 1, "questions": ["五个维度具体有哪些功能？", "培训时间定在哪天？"],
          "material": MAT, "material_gap": "", "output_dir": None,
          "draft": {}, "history": [], "ask_history": [],
@@ -153,7 +153,7 @@ old_llm, old_save = da._llm, da._save
 da._save = lambda s: s
 six_q = [f"第{i}个拿不准的问题是什么？" for i in range(1, 9)]
 da._llm = lambda sys_, usr, timeout=120: json.dumps(
-    {"complete": False, "title": "轮次上限测试", "project": "超哥需求",
+    {"complete": False, "title": "轮次上限测试", "project": "需求流水线",
      "draft": {"背景": "b", "要做的事": "t", "交付物": "d", "验收标准": "a"},
      "questions": six_q, "brief": {}}, ensure_ascii=False)
 s3 = session(round=0)

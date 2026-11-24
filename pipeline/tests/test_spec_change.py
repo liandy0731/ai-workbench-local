@@ -64,7 +64,7 @@ OPINION = ("我实际上，更希望看到的是一份规划，基于尔康制�
 
 def session(rid="REQ-SPEC-1", **extra):
     s = {"id": rid, "status": "待批阅", "title": "制造业Agent系统开发",
-         "source_file": "2026年11月06日 09点43分.m4a", "project": "超哥需求",
+         "source_file": "2026年11月06日 09点43分.m4a", "project": "需求流水线",
          "round": 3, "questions": [], "material": "[00:12] 说话人0：讨论制造业 agent。",
          "material_gap": "", "output_dir": os.path.join(TMP, "out_" + rid),
          "draft": dict(OLD_DRAFT), "history": [], "self_review_round": 0,

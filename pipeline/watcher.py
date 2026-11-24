@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""超哥需求流水线 · 心跳脚本
+"""需求流水线 · 心跳脚本
 
 扫描两个入口，发现新文件就：
   1. 读取内容，结合 context.md 上下文调模型做需求分析（超哥到底要老黄干啥）
@@ -870,11 +870,11 @@ def push_to_pending(j, src_name, origin="inbox"):
 
 def register_task(j, src_name):
     cmd = [
-        sys.executable, ADD_TASK, j.get("title", "超哥需求"),
+        sys.executable, ADD_TASK, j.get("title", "需求流水线"),
         "--project", j.get("project") or "无项目",
         "--iu", j.get("iu") or "重要不紧急",
         "--progress", "需求已自动登记，待分析确认",
-        "--note", f"来源：超哥需求入库（{src_name}）｜交付物：{j.get('deliverable', '未明确')}",
+        "--note", f"来源：需求流水线入库（{src_name}）｜交付物：{j.get('deliverable', '未明确')}",
     ]
     due = j.get("due")
     if due:
@@ -987,7 +987,7 @@ def mirror_to_ob(content, src_name, report_path, j, registered):
                 "---\n"
                 f"date: {now.strftime('%Y-%m-%d %H:%M')}\n"
                 f"source: {src_name}\n"
-                "type: 超哥需求-原始素材\n"
+                "type: 需求流水线-原始素材\n"
                 "---\n\n" + content
             )
 
@@ -995,7 +995,7 @@ def mirror_to_ob(content, src_name, report_path, j, registered):
 
         if not os.path.exists(OB_LEDGER):
             with open(OB_LEDGER, "w", encoding="utf-8") as f:
-                f.write("# 超哥需求台账\n\n> 流水线自动追加，勿手改结构；详情见「分析报告」「原始素材」\n\n")
+                f.write("# 需求流水线台账\n\n> 流水线自动追加，勿手改结构；详情见「分析报告」「原始素材」\n\n")
         with open(OB_LEDGER, "a", encoding="utf-8") as f:
             f.write(
                 f"- {now.strftime('%Y-%m-%d %H:%M')}｜[[{base}]]｜{j.get('title', '')}"
@@ -1227,7 +1227,7 @@ def mirror_raw_to_ob(content, src_name):
             f.write("---\n"
                     f"date: {datetime.now().strftime('%Y-%m-%d %H:%M')}\n"
                     f"source: {src_name}\n"
-                    "type: 超哥需求-原始素材\n"
+                    "type: 需求流水线-原始素材\n"
                     "---\n\n" + content)
         log(f"原始素材已镜像 OB：{base}")
     except Exception as e:

@@ -50,7 +50,7 @@ def card(rid):
 
 def session(rid="REQ-20261107-TAB01", status="asking", **kw):
     s = {"id": rid, "status": status, "title": "四页卡测试需求",
-         "source_file": "claw_待归属_测试录音.m4a", "project": "超哥需求",
+         "source_file": "claw_待归属_测试录音.m4a", "project": "需求流水线",
          "round": 2, "questions": ["这份要出纪要还是待办？", "截止时间按哪版？"],
          "material": "[00:12] 说话人1：这里讨论一下纪要的口径。\n[03:40] 说话人2：下周三之前给。",
          "material_gap": "", "output_dir": None,

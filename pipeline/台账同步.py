@@ -15,7 +15,7 @@ from datetime import datetime
 BASE = os.path.dirname(os.path.abspath(__file__))
 SESSION_DIR = os.path.join(BASE, "需求会话")
 SKILL = r"C:\Users\10011\.workbuddy\plugins\cache\workbuddy-builtin\tencent-docs-plugin\5.9.3-wb.42398134.gd4692421.h480e8d1fee0f\skills\tencent-docs"
-FILE_ID = "WWvpkuxzyVEU"   # 超哥需求台账（智能表格）
+FILE_ID = "WWvpkuxzyVEU"   # 需求流水线台账（智能表格）
 SHEET = "ttsCk0"           # 需求台账工作表
 
 
