@@ -101,6 +101,11 @@ try:
         ok(calls[0][0][1] == "-d" and calls[0][0][2] == outdir, "终端工作目录 = 产出目录")
         ok("claude.ps1" in calls[0][1]["cwd"] or calls[0][0][-1].find("claude.ps1") >= 0,
            "终端加载 Claude Code CLI")
+        argv = calls[0][0]
+        ok("powershell.exe" in argv and "Bypass" in argv
+           and argv[argv.index("Bypass") - 1] == "-ExecutionPolicy",
+           "进程级 ExecutionPolicy Bypass（本地 ps1 未被拦）")
+        ok("-NoExit" in argv, "CLI 退出后终端窗口保留")
         c2 = json.load(io.open(pend_path, encoding="utf-8"))["items"][0]
         ok(c2["chat_log"][-1]["action"] == "open" and c2["chat_files_before"], "开聊前存了全量快照")
 

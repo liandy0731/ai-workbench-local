@@ -1837,14 +1837,17 @@ def agent_chat_open(rid, agent):
         _wt = os.path.join(os.environ.get("LOCALAPPDATA") or "",
                            "Microsoft", "WindowsApps", "wt.exe")
         wt = _wt if os.path.exists(_wt) else ""
+    # 2026-11-25 老黄实测：LocalMachine 执行策略 RemoteSigned，npm 装的 codex.ps1 /
+    # claude.ps1 是本地未签名脚本，被拦成 SecurityError，终端只剩光秃秃的 PS 提示符。
+    # 加进程级 Bypass：只对这个新窗口生效，不改系统/用户策略，关掉即失效。
+    ps = ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-NoExit", "-Command"]
     if wt:
-        args = [wt, "-d", outdir, "powershell.exe", "-NoProfile", "-NoExit", "-Command", cmd]
+        args = [wt, "-d", outdir] + ps + [cmd]
         subprocess.Popen(args, cwd=outdir, close_fds=True)
         how = "Windows Terminal"
     else:
         # 没装 Windows Terminal 就退到独立 PowerShell 窗口，不能因为终端缺失把功能吞掉
-        args = ["powershell.exe", "-NoProfile", "-NoExit", "-Command",
-                f"Set-Location -LiteralPath '{outdir}'; {cmd}"]
+        args = ps + [f"Set-Location -LiteralPath '{outdir}'; {cmd}"]
         subprocess.Popen(args, cwd=outdir, close_fds=True,
                          creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0))
         how = "独立 PowerShell 窗口"
