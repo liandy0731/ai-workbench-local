@@ -1,6 +1,6 @@
 # ai-workbench-local
 
-本机运行的「智能工作台」**全量代码快照**。私有仓库。当前版本：`v2026.11.24-1828`（快照时间：2026-11-24 18:28）。
+本机运行的「智能工作台」**全量代码快照**。私有仓库。当前版本：`v2026.11.25-1438`（快照时间：2026-11-25 14:38）。
 
 > **版本号规则**：`v年.月.日-时分`，例如 `v2026.11.24-1828`。每次同步打一个同名 Git tag；同一天多次提交靠时分区分，不会重号。README 这行随每次同步更新。
 
@@ -30,6 +30,7 @@ ai-workbench-local/
 │   ├── preview.html            产出在线预览（Markdown 渲染）
 │   ├── review.html            评审页
 │   ├── add_task.py 等 8 个脚本  任务登记、提醒、推送、看板生成等
+│   ├── test_agent_chat.py        39 项回归：跟 agent 当面聊（与 serve.py 同目录，可直接跑）
 │   ├── legacy/                 历史原型页，仅存档，不参与运行
 │   ├── config.example.json      → 复制成 config.json
 │   ├── pipeline_config.example.json → 复制成 pipeline_config.json
@@ -113,5 +114,7 @@ python test_model_router.py --live          # 额外用真 key 给四角色各�
 **11-17 补记**：**依赖隔离**——流水线改用专用 venv `envs\chaoge-watcher`，`启动心跳.bat` 与注册表自启项一并切换。原因是 11-16 往共用的 `versions\3.13.12` 装 faster-whisper 把 requests / openai / python-docx / mutagen / lark-oapi / xlsxwriter 清掉了，watcher 启动即死且不留日志，静默停摆三天。详见 `requirements.txt` 顶部说明。
 
 **11-18 ~ 11-21 补记**：飞书 Claw 语音自动接管（心跳扫 `Temp\feishu-media` 复制进录音投递，首次不翻旧账、超 24h 不碰）；「今天」页卡只读卡改可点跳事项管理并高亮。11-21 **纪要纠错**：纪要全文弹窗改左右并排（左读正文、右登记「错词 → 正确写法」，边读边改）；执行前预览三处命中数，确认后一次同步会议纪要 md / 逐字转写稿 `_原始素材.md` / Q1..Qn 分流卡的标题、原文引用、上下文、待办、要点（结构字段不动、其他卡不动）；写前备份到产出目录 `_纠错备份\<时间戳>\`，可一键精确退回。后端新增 `/api/correct_preview|history|apply|undo` 四个接口。`pipeline/tests/test_minutes_correct.py` 5 项回归覆盖预览零写入、三处同步、字段保护、退回、非法规则拦截，生产与仓库两种目录布局均可跑。
+
+**11-25 补记**：**跟干活的 agent 当面聊**——待阅卡新增「🗣 直接跟 agent 聊」按钮，原批阅四按钮（核实 / 只重做未通过 / 通过归档 / 批阅意见重做）全保留。`serve.py` 新增 `/api/agent_chat` / `open` / `submit`：用 `wt.exe -d <产出目录> powershell -NoExit` 在产出目录里开交互式 Codex CLI / Claude Code CLI 终端（没装 Windows Terminal 退到独立 PowerShell）；开聊前存全量文件快照，点「收新产出」只认本轮新增 / 真改过的文件，写回同一张待阅卡并显示徽标，**不改需求状态机**。`dashboard.html` 同步加按钮、浅色弹窗（选 agent / 看目录 / 复制上下文）与卡顶徽标。`workbench/test_agent_chat.py` 39 项回归（临时目录 + 打桩，不碰生产数据、不开真终端）。本次按仓库约定**补丁式同步**，保留工作台显示名「需求流水线」与 74 处 `data-page-node-id`，未整文件覆盖。
 
 > ✅ 火山转写已在 2026-11-10 用真 key 端到端跑通：`audio.data` 本地 base64 直传被接口接受（官方文档虽只列 `audio.url`），不需要 TOS / IAM AK-SK；2.26MB / 约 2.5 分钟会议 10.7 秒出稿。key 必须是豆包语音新版控制台的 **UUID**，火山方舟的 `ark-` key 会报 `401 Invalid X-Api-Key`。详见 `docs/架构说明.md`。

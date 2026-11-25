@@ -75,6 +75,21 @@ tr.closed td{background:#fbfbfc;color:var(--muted);}
 .note-hint{font-size:12px;color:var(--muted);line-height:1.6;margin-bottom:10px;word-break:break-word;overflow-wrap:anywhere;white-space:pre-line;max-height:32vh;overflow:auto;}
 .note-modal textarea{width:100%;box-sizing:border-box;min-height:170px;padding:10px 12px;border:1px solid var(--border);border-radius:8px;font-size:14px;line-height:1.7;font-family:inherit;resize:vertical;word-break:break-word;overflow-wrap:anywhere;}
 .note-modal .modal-ops{flex-wrap:wrap;}
+/* 2026-11-25 老黄：跟干活的 agent 当面聊。浅底深字、一律自动换行，不出现横向滚动。 */
+.chat-modal{width:min(680px,100%);max-width:100%;box-sizing:border-box;max-height:88vh;overflow:auto;min-width:0;}
+.chat-modal h2{margin-bottom:6px;}
+.chat-lead{font-size:12.5px;color:var(--muted);line-height:1.7;margin:4px 0 12px;word-break:break-word;overflow-wrap:anywhere;min-width:0;}
+.chat-pick{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0 12px;}
+.chat-pick label{flex:1 1 210px;min-width:0;padding:10px 12px;border:1px solid var(--border);border-radius:9px;background:#fff;cursor:pointer;word-break:break-word;overflow-wrap:anywhere;font-size:13px;line-height:1.5;}
+.chat-pick label.on{border-color:var(--primary);background:#f2f6ff;}
+.chat-pick input{margin-right:6px;}
+.chat-path{padding:9px 11px;background:var(--bg);border:1px solid var(--border);border-radius:8px;font-size:12px;line-height:1.7;white-space:pre-line;word-break:break-word;overflow-wrap:anywhere;min-width:0;margin-bottom:10px;}
+.chat-files{max-height:150px;overflow:auto;border:1px solid var(--border);border-radius:8px;padding:8px 10px;font-size:11.5px;line-height:1.7;word-break:break-word;overflow-wrap:anywhere;min-width:0;margin-bottom:10px;}
+.chat-msg{font-size:12px;line-height:1.7;word-break:break-word;overflow-wrap:anywhere;min-width:0;margin:8px 0;}
+.chat-msg.ok{color:#1a7f37;}
+.chat-msg.err{color:#b42318;}
+.chat-modal textarea{width:100%;box-sizing:border-box;min-height:76px;padding:9px 11px;border:1px solid var(--border);border-radius:8px;font-size:13px;line-height:1.6;font-family:inherit;resize:vertical;word-break:break-word;overflow-wrap:anywhere;}
+.chat-modal .modal-ops .btn{flex:0 1 auto;min-width:0;white-space:normal;text-align:center;}
 /* 核实答复结果弹窗（2026-11-09 15:36 老黄：问完看不到回答）。
    答案当场摊开看，不让人去长卡片里翻；内容一律自动换行，不出现横向滚动。 */
 .vf-modal{width:min(640px,100%);max-width:100%;box-sizing:border-box;max-height:86vh;overflow:auto;min-width:0;}
@@ -816,6 +831,26 @@ tr.task-flash td{background:#eaf2ff!important}
     <div class="modal-ops">
       <button class="btn ghost" id="noteCancel">取消</button>
       <button class="btn" id="noteOk">确认</button>
+    </div>
+  </div>
+</div>
+
+<!-- 2026-11-25 老黄：不写单向「批阅意见」，开真终端跟干活的 agent 当面勾兑 -->
+<div class="overlay note-overlay" id="agentChatOverlay">
+  <div class="modal note-modal chat-modal">
+    <h2>🗣 直接跟干活的 agent 聊</h2>
+    <div class="chat-lead">这里不开「批阅意见 → 重做」那封单向信，而是给你开一个真的命令行窗口，你跟 Codex / Claude Code 当面说清楚。聊完回到这里点「收新产出」，新版会回到待阅队列这张卡上，原来的批阅按钮都还在。</div>
+    <input type="hidden" id="chatRid" value="">
+    <div class="chat-pick" id="chatAgents"></div>
+    <div class="chat-path" id="chatPath">正在读产出目录…</div>
+    <div class="chat-files" id="chatFiles"></div>
+    <textarea id="chatNote" placeholder="这轮聊了什么、改了什么（收新产出时记在卡上，可留空）"></textarea>
+    <div class="chat-msg" id="chatMsg"></div>
+    <div class="modal-ops">
+      <button class="btn ghost" id="chatCopy">复制需求上下文</button>
+      <button class="btn ghost" id="chatCancel">关闭</button>
+      <button class="btn ghost" id="chatSubmit">✅ 我改好了，收新产出到待阅</button>
+      <button class="btn" id="chatOpen">🖥 打开终端开始聊</button>
     </div>
   </div>
 </div>
@@ -2671,6 +2706,9 @@ function pendReqCard(it){
   const fromAsk=it.from_ask?`<div class="wb-from-ask">${esc(it.transition_note||"↳ 由你刚才回答的追问生成")}</div>`:"";
   // 2026-11-09：重做完成后推回来的是「新产出」卡，不是没处理掉的旧卡，标清楚
   const redoBadge=it.redo_finished_at?`<div class="wb-from-ask" style="word-break:break-word;overflow-wrap:anywhere">↻ 按你的批阅意见重做后的新产出（${esc(String(it.redo_finished_at).slice(5,16))}）${it.redo_note?"｜意见："+esc(String(it.redo_note).slice(0,60)):""}</div>`:"";
+  // 2026-11-25：当面聊完收回来的新产出，跟「批阅重做」区分开
+  const chatH=it.chat_handoff||{};
+  const chatBadge=it.chat_finished_at?`<div class="wb-from-ask" style="word-break:break-word;overflow-wrap:anywhere">🗣 你和 ${esc(chatH.agent==="claude"?"Claude Code":"Codex")} 当面聊完后的新产出（${esc(String(it.chat_finished_at).slice(5,16))}）${chatH.note?"｜"+esc(String(chatH.note).slice(0,60)):""}</div>`:"";
   const newBadge=fresh?'<span class="wb-new-badge">刚刚生成</span>':"";
   const qs=((it.questions&&it.questions.length?it.questions:d.questions)||[]).map(qText).filter(Boolean);
   const pill=approval
@@ -2817,7 +2855,8 @@ function pendReqCard(it){
   const arv=(it.artifact_review||[]).filter(x=>x&&x.name);
   const nFail=arv.filter(x=>!x.pass).length, nPass=arv.length-nFail;
   const ops=approval
-    ?`<button class="btn sm ghost" data-act="verify">💬 核实细节</button>
+    ?`<button class="btn sm ghost" data-act="chat">🗣 直接跟 agent 聊</button>
+      <button class="btn sm ghost" data-act="verify">💬 核实细节</button>
       ${nFail?`<button class="btn sm ghost" data-act="redo_failed" title="已通过的 ${nPass} 份原样保留，只重做没通过的 ${nFail} 份">↩ 只重做未通过的 ${nFail} 份</button>`:""}
       <button class="btn sm" data-act="approve">✓ 批阅通过，归档</button>
       <button class="btn sm ghost" data-act="redo">✎ 批阅意见，重做</button>`
@@ -2852,6 +2891,7 @@ function pendReqCard(it){
       <div class="pend-title">${esc(it.title||(d.title||""))}${newBadge}${String(it.id||"").startsWith("REQ-")?'<button class="pend-title-edit" data-act="edittitle" title="改个一眼能认出来的标题，加深记忆">✎ 改标题</button>':''}</div>
       ${fromAsk}
       ${redoBadge}
+      ${chatBadge}
       ${body}
       ${verifyHtml}
       <div class="pend-ops">${ops}</div>
@@ -3346,6 +3386,78 @@ function closeNote(){
   const ch=document.getElementById("noteRouteChange"); if(ch) ch.classList.add("hide");
   renderNoteAtts();
 }
+/* 2026-11-25 老黄：跟干活的 agent 当面聊 —— 开真终端 + 收新产出回待阅 */
+let _chatAgent="codex", _chatInfo=null;
+function chatSay(text,kind){
+  const el=document.getElementById("chatMsg");
+  if(!el) return;
+  el.textContent=text||"";
+  el.className="chat-msg"+(kind?" "+kind:"");
+}
+function openAgentChat(id){
+  const ov=document.getElementById("agentChatOverlay");
+  document.getElementById("chatRid").value=id;
+  document.getElementById("chatNote").value="";
+  document.getElementById("chatPath").textContent="正在读产出目录…";
+  document.getElementById("chatFiles").textContent="";
+  chatSay("");
+  ov.classList.add("show");
+  fetch("/api/agent_chat?id="+encodeURIComponent(id),{cache:"no-store"})
+    .then(r=>r.json()).then(j=>{
+      if(!j.ok) throw new Error(j.error||"读取失败");
+      _chatInfo=j;
+      const box=document.getElementById("chatAgents");
+      box.innerHTML=(j.agents||[]).map(a=>`<label class="${a.key===_chatAgent?"on":""}"><input type="radio" name="chatAgent" value="${esc(a.key)}" ${a.key===_chatAgent?"checked":""} ${a.available?"":"disabled"}> ${esc(a.name)}${a.available?"":"（本机未装）"}</label>`).join("");
+      box.querySelectorAll("input").forEach(i=>{ i.onchange=()=>{
+        _chatAgent=i.value;
+        box.querySelectorAll("label").forEach(l=>l.classList.toggle("on",l.querySelector("input").checked));
+      }; });
+      document.getElementById("chatPath").textContent=`需求：${j.rid}｜${j.title}\n产出目录：${j.output_dir||"（未记录）"}${j.dir_exists?"":"（目录不存在）"}`;
+      const fs=j.files||[];
+      document.getElementById("chatFiles").innerHTML=`<b>当前产出（${fs.length} 份）</b><br>`
+        +(fs.slice(0,30).map(f=>`${esc(f.name)} · ${esc(f.mtime)}`).join("<br>")||"（空）")
+        +(fs.length>30?`<br>…另有 ${fs.length-30} 份`:"");
+    })
+    .catch(e=>chatSay("读取失败："+e.message,"err"));
+}
+function closeAgentChat(){ document.getElementById("agentChatOverlay").classList.remove("show"); }
+document.getElementById("chatCancel").onclick=closeAgentChat;
+document.getElementById("chatOpen").onclick=async()=>{
+  const id=document.getElementById("chatRid").value;
+  chatSay("正在打开终端…");
+  try{
+    const r=await fetch("/api/agent_chat/open",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({id,agent:_chatAgent})});
+    const j=await r.json();
+    if(!j.ok) throw new Error(j.error||"打开失败");
+    chatSay(`已用 ${j.how} 打开 ${j.agent} 终端，工作目录：${j.dir}。聊完回到这里点「收新产出」。`,"ok");
+  }catch(e){ chatSay("打开失败："+e.message,"err"); }
+};
+document.getElementById("chatSubmit").onclick=async()=>{
+  const id=document.getElementById("chatRid").value;
+  const note=document.getElementById("chatNote").value.trim();
+  chatSay("正在收回产出…");
+  try{
+    const r=await fetch("/api/agent_chat/submit",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({id,note,agent:_chatAgent})});
+    const j=await r.json();
+    if(!j.ok) throw new Error(j.error||"收回失败");
+    chatSay(`已收回：新增 ${j.added.length} 份、改动 ${j.changed.length} 份。卡片还在待阅队列。`,"ok");
+    closeAgentChat();
+    await loadPending(true);
+    renderPending();
+  }catch(e){ chatSay("收回失败："+e.message,"err"); }
+};
+document.getElementById("chatCopy").onclick=()=>{
+  const j=_chatInfo;
+  if(!j){ chatSay("请先等弹窗读出需求信息。","err"); return; }
+  const t=`需求 ${j.rid}：${j.title}\n产出目录：${j.output_dir}\n当前产出：${(j.files||[]).map(f=>f.name).join("、")}`;
+  if(navigator.clipboard&&navigator.clipboard.writeText){
+    navigator.clipboard.writeText(t).then(
+      ()=>chatSay("需求上下文已复制，粘到终端里给 agent 看。","ok"),
+      ()=>chatSay("复制失败，请手动选中上面的路径。","err"));
+  }else{
+    chatSay("这个浏览器不支持自动复制，请手动选中上面的路径。","err");
+  }
+};
 document.getElementById("noteCancel").onclick=closeNote;
 document.getElementById("noteOk").onclick=()=>{
   const val=document.getElementById("noteText").value.trim();
@@ -3621,6 +3733,10 @@ document.addEventListener("click",e=>{
     return;
   }
   if(kind==="approval"){
+    if(btn.dataset.act==="chat"){
+      openAgentChat(id);
+      return;
+    }
     if(btn.dataset.act==="verify"){
       openNote({title:"核实一个细节（不归档、不重做）",
         hint:"比如「第 3 段那个数字是哪来的」「这句话有没有出处」。回答你的是系统自带的「内置核实助手」，不是写这份产出的 Codex / DSH；它只照文档原文说，文档没写会直说，也不会替作者解释当时怎么想的。答复记在卡上，卡仍留在待阅队列，核实清楚再决定通过还是重做。",

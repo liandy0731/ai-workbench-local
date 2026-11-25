@@ -1749,6 +1749,171 @@ def handle_review(req):
     return {"ok": True, "status": item["status"]}
 
 
+# ---------- 跟干活的 agent 当面聊（2026-11-25 老黄） ----------
+# 场景：产出不满意时，比起写「批阅意见 → 重做」这封单向信，老黄更想开个真终端
+# 跟 Codex / Claude Code 当面勾兑。这里只做两件事：开窗口、把改好的产出收回待阅卡。
+# 刻意不碰需求状态机（不销卡、不改 status），避免和 watcher / exec_worker 抢写同一份 JSON。
+AGENT_CHAT_CMDS = {
+    "codex": r"D:\Codex CLI\codex.ps1",
+    "claude": r"D:\ClaudeCode\claude.ps1",
+}
+AGENT_CHAT_NAMES = {"codex": "Codex CLI", "claude": "Claude Code CLI"}
+
+
+def _chat_files(outdir):
+    """产出目录文件清单（相对路径 / 大小 / 修改时间），跳过隐藏与备份目录。"""
+    out = []
+    if not os.path.isdir(outdir):
+        return out
+    skip = {".git", "node_modules", "__pycache__", "_备份", "_纠错备份"}
+    for root, dirs, names in os.walk(outdir):
+        dirs[:] = sorted(d for d in dirs if d not in skip and not d.startswith("."))
+        for n in sorted(names):
+            if n.startswith(".") or n.startswith("~$"):
+                continue
+            full = os.path.join(root, n)
+            try:
+                st = os.stat(full)
+            except OSError:
+                continue
+            out.append({
+                "name": os.path.relpath(full, outdir).replace("\\", "/"),
+                "size": st.st_size,
+                "mtime": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(st.st_mtime)),
+            })
+    return out
+
+
+def _chat_card(rid):
+    """只认待阅队列里的产出批阅卡，别的功能不复用这个入口。"""
+    if not str(rid or "").startswith("REQ-"):
+        return None
+    for x in load_pending().get("items", []):
+        if x.get("id") == rid and x.get("kind") == "approval":
+            return x
+    return None
+
+
+def agent_chat_info(rid):
+    """弹窗初始化：需求信息 + 两个 CLI 的可用状态 + 当前产出清单。"""
+    card = _chat_card(rid)
+    if not card:
+        raise ValueError("待阅队列里找不到这张产出卡，或它不是产出批阅卡")
+    outdir = str(card.get("output_dir") or "")
+    agents = [{"key": k, "name": AGENT_CHAT_NAMES[k],
+               "available": os.path.exists(v), "script": v}
+              for k, v in AGENT_CHAT_CMDS.items()]
+    log = card.get("chat_log") or []
+    return {
+        "ok": True,
+        "rid": rid,
+        "title": card.get("title") or (card.get("draft") or {}).get("title") or "",
+        "output_dir": outdir,
+        "dir_exists": bool(outdir and os.path.isdir(outdir)),
+        "agents": agents,
+        "files": _chat_files(outdir),
+        "last_chat_at": str(log[-1].get("at") or "") if log else "",
+    }
+
+
+def agent_chat_open(rid, agent):
+    """在产出目录里开一个真的交互式终端，老黄自己跟 agent 说。"""
+    card = _chat_card(rid)
+    if not card:
+        raise ValueError("待阅队列里找不到这张产出卡")
+    agent = str(agent or "codex").lower()
+    script = AGENT_CHAT_CMDS.get(agent)
+    if not script:
+        raise ValueError("只支持 codex / claude 两种 agent")
+    if not os.path.exists(script):
+        raise RuntimeError(f"本机没找到 {script}，请先装好 {AGENT_CHAT_NAMES[agent]}")
+    outdir = str(card.get("output_dir") or "")
+    if not outdir or not os.path.isdir(outdir):
+        raise RuntimeError("这张卡的产出目录不存在：" + (outdir or "未记录"))
+
+    cmd = f"& '{script}'"
+    wt = shutil.which("wt") or ""
+    if not wt:
+        _wt = os.path.join(os.environ.get("LOCALAPPDATA") or "",
+                           "Microsoft", "WindowsApps", "wt.exe")
+        wt = _wt if os.path.exists(_wt) else ""
+    if wt:
+        args = [wt, "-d", outdir, "powershell.exe", "-NoProfile", "-NoExit", "-Command", cmd]
+        subprocess.Popen(args, cwd=outdir, close_fds=True)
+        how = "Windows Terminal"
+    else:
+        # 没装 Windows Terminal 就退到独立 PowerShell 窗口，不能因为终端缺失把功能吞掉
+        args = ["powershell.exe", "-NoProfile", "-NoExit", "-Command",
+                f"Set-Location -LiteralPath '{outdir}'; {cmd}"]
+        subprocess.Popen(args, cwd=outdir, close_fds=True,
+                         creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0))
+        how = "独立 PowerShell 窗口"
+
+    ts = now_str()
+    # 开聊前先存一份全量文件快照：output_files 只记必读取样，拿它当基线会把老文件误报成新增
+    before = {f["name"]: f["mtime"] for f in _chat_files(outdir)}
+    data = load_pending()
+    for x in data["items"]:
+        if x.get("id") == rid:
+            x["chat_files_before"] = before
+            x.setdefault("chat_log", []).append(
+                {"at": ts, "agent": agent, "action": "open", "how": how})
+            break
+    save_pending(data)
+    return {"ok": True, "how": how, "agent": agent, "dir": outdir}
+
+
+def _chat_time_cmp(s):
+    s = str(s or "").strip()
+    return s + ":00" if len(s) == 16 else s
+
+
+def agent_chat_submit(rid, note="", agent=""):
+    """聊完点这个：重扫产出目录，把新增/改动的文件写回同一张待阅卡。"""
+    data = load_pending()
+    card = next((x for x in data["items"]
+                 if x.get("id") == rid and x.get("kind") == "approval"), None)
+    if not card:
+        raise ValueError("待阅队列里找不到这张产出卡")
+    outdir = str(card.get("output_dir") or "")
+    if not outdir or not os.path.isdir(outdir):
+        raise RuntimeError("这张卡的产出目录不存在，没法收新产出")
+
+    files = _chat_files(outdir)
+    by_name = {f["name"]: f for f in files}
+    now = set(by_name)
+    before = card.get("chat_files_before") or {}
+    if before:
+        # 正常路径：跟开终端那一刻的全量快照比，只认这轮真的新增 / 真改过
+        added = sorted(n for n in now if n not in before)
+        removed = sorted(n for n in before if n not in now)
+        changed = sorted(n for n in now if n in before
+                         and by_name[n]["mtime"] > _chat_time_cmp(before[n]))
+    else:
+        # 没点过「开终端」就直接收：只能拿 output_files 当粗基线，不猜改动
+        old = set(str(n) for n in (card.get("output_files") or []))
+        added = sorted(now - old)
+        removed = sorted(old - now)
+        changed = []
+    note = str(note or "").strip()
+    if not added and not changed and not note:
+        raise ValueError("产出目录里没发现新文件，也没写说明。先在终端里让 agent 改好再收，或写一句备注。")
+
+    ts = now_str()
+    card["output_files"] = sorted(now)
+    card["chat_files_before"] = {n: by_name[n]["mtime"] for n in now}
+    card["chat_finished_at"] = ts
+    card["chat_handoff"] = {
+        "at": ts, "note": note, "agent": str(agent or ""),
+        "added": added, "changed": changed, "removed": removed,
+    }
+    card.setdefault("chat_log", []).append(
+        {"at": ts, "agent": str(agent or ""), "action": "submit"})
+    save_pending(data)
+    return {"ok": True, "added": added, "changed": changed,
+            "removed": removed, "files": len(files)}
+
+
 class Handler(SimpleHTTPRequestHandler):
     server_version = "WorkBench/2.0"
 
@@ -1769,6 +1934,15 @@ class Handler(SimpleHTTPRequestHandler):
         p = urllib.parse.urlparse(self.path).path
         if p == "/api/ping":
             self._send_json({"ok": True, "app": APP_TAG, "port": self.server.server_address[1]})
+            return
+        if p == "/api/agent_chat":
+            # 2026-11-25 老黄：跟干活的 agent 当面聊——弹窗初始化数据
+            try:
+                q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+                rid = (q.get("id") or [""])[0]
+                self._send_json(agent_chat_info(rid))
+            except Exception as e:
+                self._send_json({"ok": False, "error": str(e)}, 400)
             return
         if p == "/api/data":
             self._send_json(load_data())
@@ -1940,6 +2114,20 @@ class Handler(SimpleHTTPRequestHandler):
 
     def do_POST(self):
         p = urllib.parse.urlparse(self.path).path
+        if p in ("/api/agent_chat/open", "/api/agent_chat/submit"):
+            # 2026-11-25 老黄：开真终端 / 收新产出回待阅
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+                body = json.loads(self.rfile.read(n).decode("utf-8") or "{}")
+                rid = str(body.get("id") or "")
+                if p == "/api/agent_chat/open":
+                    self._send_json(agent_chat_open(rid, body.get("agent")))
+                else:
+                    self._send_json(agent_chat_submit(
+                        rid, body.get("note", ""), body.get("agent", "")))
+            except Exception as e:
+                self._send_json({"ok": False, "error": str(e)}, 400)
+            return
         if p in ("/api/correct_apply", "/api/correct_undo"):
             # 2026-11-21 老黄：纠错执行 / 一键退回
             try:
