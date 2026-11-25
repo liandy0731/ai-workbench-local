@@ -38,7 +38,8 @@ for route in ('p == "/api/agent_chat"', 'p in ("/api/agent_chat/open", "/api/age
     ok(route in src, "路由已挂 " + route)
 for token in ('data-act="chat"', 'id="agentChatOverlay"', "function openAgentChat",
               'fetch("/api/agent_chat/open"', 'fetch("/api/agent_chat/submit"',
-              "chat_finished_at", ".chat-modal{", "word-break:break-word", "min-width:0"):
+              "chat_finished_at", ".chat-modal{", "word-break:break-word", "min-width:0",
+              "_聊前背景_自动生成.md", "背景已落盘", "复制目录路径"):
     ok(token in html, "页面有 " + token)
 ok('data-act="redo"' in html and 'data-act="approve"' in html, "原批阅按钮都保留")
 ok(set(serve.AGENT_CHAT_CMDS) == {"codex", "claude"}, "只开放 codex / claude 两种 agent")
@@ -131,5 +132,37 @@ try:
 finally:
     serve.PENDING = _real_pending
     shutil.rmtree(tmp, ignore_errors=True)
+
+print("[6] 聊前背景落盘")
+ok("def _write_chat_brief" in src, "后端有 _write_chat_brief")
+ok("_聊前背景_自动生成.md" in src, "落盘文件名固定")
+ok('_write_chat_brief(rid, card, outdir)' in src, "开终端前调用落盘")
+ok("brief_chars" in src, "落盘结果写进 chat_log")
+
+real_rid = "REQ-20261124-231029"
+real_sess = os.path.join(r'D:/WorkBuddy/老黄专享/超哥需求/需求会话', real_rid + ".json")
+brief_tmp = tempfile.mkdtemp(prefix="agentchat-brief-")
+try:
+    if os.path.exists(real_sess):
+        s = json.load(io.open(real_sess, encoding="utf-8"))
+        brief = serve._write_chat_brief(real_rid, {}, brief_tmp)
+        ok(brief["ok"] and brief["file"] == "_聊前背景_自动生成.md", "真实档案落盘成功")
+        body = io.open(brief["path"], encoding="utf-8").read()
+        ok("## 一、任务口径" in body, "含重做同一份任务口径")
+        ok("## 二、老黄追问的回答" in body, "含追问回答")
+        ok("## 三、老黄的批阅意见" in body and "设立收费价格" in body, "含真实批阅意见")
+        ok("## 七、你现在该做什么" in body, "含给执行AI的行动指引")
+        ok("_原始素材.md" in body, "指回逐条原文全文")
+        ok(brief["errors"] == [], "真实档案落盘无异常")
+        ok(s.get("draft", {}).get("背景", "")[:20] in body, "需求稿背景写进去了")
+    else:
+        ok(False, "真实档案存在（前置条件）")
+
+    # 档案缺失时也要落盘出提示文件，不返回 ok=False 导致开终端失败
+    bad = serve._write_chat_brief("REQ-NOT-EXIST", {}, brief_tmp)
+    ok(bad["ok"] and bad["errors"], "档案缺失仍生成提示文件，错误记在内容里")
+    ok("异常" in io.open(bad["path"], encoding="utf-8").read(), "提示文件写明背景不全")
+finally:
+    shutil.rmtree(brief_tmp, ignore_errors=True)
 
 print("\n全部通过：%d 项" % N)

@@ -1794,6 +1794,113 @@ def _chat_card(rid):
     return None
 
 
+def _write_chat_brief(rid, card, outdir):
+    """点「跟作者聊」时，把这条需求的完整背景落盘到产出目录，让 CLI 一进来就能读。
+
+    2026-11-25 老黄：既然选了跟作者深聊，就默认他要认真改，得让作者在工作空间里
+    读到完整背景，而不是靠他手动复制三行摘要。素材沿用需求档案的 build_exec_prompt
+    （重做时喂给执行 AI 的同一份口径），另加老黄的追问回答、批阅记录、核实问答、
+    逐份验收结果——这些原本只在台账/档案里，CLI 看不到。
+
+    落盘失败绝不阻断开终端：写不了就返回错误说明，让终端照常起，页面能看见原因。
+    """
+    name = "_聊前背景_自动生成.md"
+    path = os.path.join(outdir, name)
+    ts = now_str()
+    parts = [
+        f"# 聊前背景 · {rid}",
+        "",
+        f"> 本文件由工作台在点「🗣 跟作者聊（能改）」时自动生成于 {ts}，"
+        "每次点都会覆盖重写。**它是给你（执行 AI）读的背景，不是交付物，不要改动或删除它**。",
+        "> 读完这份再动手。逐条原文全文见同目录 `_原始素材.md`（未经改写，必须逐条读完）。",
+        "",
+    ]
+    errs = []
+    s = None
+    try:
+        s = _pipeline()._load(rid)
+    except Exception as e:
+        errs.append(f"需求档案读取失败：{e}")
+    if s is not None:
+        try:
+            parts += ["## 一、任务口径（重做时同一份）", "",
+                      _pipeline().build_exec_prompt(s).strip(), ""]
+        except Exception as e:
+            errs.append(f"任务口径生成失败：{e}")
+        ah = [x for x in (s.get("ask_history") or []) if isinstance(x, dict)]
+        if ah:
+            parts += ["## 二、老黄追问的回答（别再问第二遍）", ""]
+            for h in ah:
+                qs = h.get("questions") or []
+                parts.append(f"### 第 {h.get('round', '?')} 轮 · {h.get('at', '')}")
+                parts.append("")
+                for i, q in enumerate(qs, 1):
+                    parts.append(f"{i}. 问：{q}")
+                    ans = (h.get("answer") or "").strip()
+                    if ans:
+                        parts.append(f"   答：{ans}")
+                parts.append("")
+        note = str(s.get("review_note") or "").strip()
+        if note:
+            parts += ["## 三、老黄的批阅意见", "", note, ""]
+        issues = [x for x in (s.get("review_issues_log") or []) if isinstance(x, dict)]
+        if issues:
+            parts += ["### 历轮评审指出的问题", ""]
+            for x in issues[-12:]:
+                rnd = x.get("round", "?")
+                txt = str(x.get("issues") or x.get("note") or x.get("summary") or "").strip()
+                if txt:
+                    parts.append(f"- 第 {rnd} 轮：{txt}")
+            parts.append("")
+    # 台账里才有的信息：核实问答、逐份验收、批阅轨迹。档案里没有，单独读。
+    try:
+        entry = next((x for x in load_pending().get("items", []) if x.get("id") == rid), None)
+    except Exception as e:
+        entry = None
+        errs.append(f"待阅台账读取失败：{e}")
+    if entry:
+        vl = [x for x in (entry.get("verify_log") or []) if isinstance(x, dict)]
+        if vl:
+            parts += ["## 四、老黄核实过的细节（照此口径，别写回旧说法）", ""]
+            for x in vl[-8:]:
+                parts.append(f"- 问：{x.get('q', '')}")
+                parts.append(f"  答：{str(x.get('a', ''))[:400]}")
+            parts.append("")
+        ar = [x for x in (entry.get("artifact_review") or []) if isinstance(x, dict) and x.get("name")]
+        if ar:
+            parts += ["## 五、逐份验收结果（哪些没通过、问题在哪）", ""]
+            for x in ar:
+                flag = "通过" if x.get("pass") else "未通过"
+                parts.append(f"- **{flag}** `{x.get('name')}`")
+                for iss in (x.get("issues") or []):
+                    parts.append(f"  - {iss}")
+            parts.append("")
+        rh = [x for x in (entry.get("review_history") or []) if isinstance(x, dict)]
+        if rh:
+            parts += ["## 六、批阅轨迹", ""]
+            for x in rh[-10:]:
+                act = x.get("action") or x.get("review") or "?"
+                note = str(x.get("note") or "").strip().replace("\n", " ")[:200]
+                parts.append(f"- {x.get('at', '')} · {act}" + (f"：{note}" if note else ""))
+            parts.append("")
+    parts += ["## 七、你现在该做什么", "",
+              "1. 先读同目录 `★先看我_一页纸验收导读.md`、`_原始素材.md` 和本报告正文，"
+              "对照上面「逐份验收结果」里没通过的项。",
+              "2. 老黄会当面告诉你具体要改什么；以他现场说的为准，本文件只是背景。",
+              "3. 改完的文件直接写回本目录；他回工作台点「收新产出」就能看到。",
+              ""]
+    if errs:
+        parts += ["## 读取异常（背景可能不全）", ""] + [f"- {e}" for e in errs] + [""]
+    text = "\n".join(parts)
+    try:
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(text)
+        return {"ok": True, "file": name, "path": path, "chars": len(text), "errors": errs}
+    except OSError as e:
+        return {"ok": False, "file": name, "path": path,
+                "errors": errs + [f"落盘失败：{e}"]}
+
+
 def agent_chat_info(rid):
     """弹窗初始化：需求信息 + 两个 CLI 的可用状态 + 当前产出清单。"""
     card = _chat_card(rid)
@@ -1852,6 +1959,8 @@ def agent_chat_open(rid, agent):
                          creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0))
         how = "独立 PowerShell 窗口"
 
+    # 先把完整背景落盘到产出目录（在快照之前，免得收产出时把自己误报成新文件）
+    brief = _write_chat_brief(rid, card, outdir)
     ts = now_str()
     # 开聊前先存一份全量文件快照：output_files 只记必读取样，拿它当基线会把老文件误报成新增
     before = {f["name"]: f["mtime"] for f in _chat_files(outdir)}
@@ -1860,10 +1969,12 @@ def agent_chat_open(rid, agent):
         if x.get("id") == rid:
             x["chat_files_before"] = before
             x.setdefault("chat_log", []).append(
-                {"at": ts, "agent": agent, "action": "open", "how": how})
+                {"at": ts, "agent": agent, "action": "open", "how": how,
+                 "brief": brief.get("file") if brief.get("ok") else "",
+                 "brief_chars": brief.get("chars", 0) if brief.get("ok") else 0})
             break
     save_pending(data)
-    return {"ok": True, "how": how, "agent": agent, "dir": outdir}
+    return {"ok": True, "how": how, "agent": agent, "dir": outdir, "brief": brief}
 
 
 def _chat_time_cmp(s):
