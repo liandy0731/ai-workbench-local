@@ -838,8 +838,8 @@ tr.task-flash td{background:#eaf2ff!important}
 <!-- 2026-11-25 老黄：不写单向「批阅意见」，开真终端跟干活的 agent 当面勾兑 -->
 <div class="overlay note-overlay" id="agentChatOverlay">
   <div class="modal note-modal chat-modal">
-    <h2>🗣 直接跟干活的 agent 聊</h2>
-    <div class="chat-lead">这里不开「批阅意见 → 重做」那封单向信，而是给你开一个真的命令行窗口，你跟 Codex / Claude Code 当面说清楚。聊完回到这里点「收新产出」，新版会回到待阅队列这张卡上，原来的批阅按钮都还在。</div>
+    <h2>🗣 跟作者聊（能改文件）</h2>
+    <div class="chat-lead">问的是写这份产出的 Codex / Claude 本人——它知道当时为什么这么写，也能当场改文件。这里不开「批阅意见 → 重做」那封单向信，而是给你开一个真的命令行窗口当面说清楚。聊完回到这里点「收新产出」，新版会回到待阅队列这张卡上，原来的批阅按钮都还在。只想快速核对字面意思，用卡片上的「🔍 按原文核实（快）」更省事，手机也能用。</div>
     <input type="hidden" id="chatRid" value="">
     <div class="chat-pick" id="chatAgents"></div>
     <div class="chat-path" id="chatPath">正在读产出目录…</div>
@@ -857,13 +857,13 @@ tr.task-flash td{background:#eaf2ff!important}
 
 <div class="overlay note-overlay" id="verifyOverlay">
   <div class="modal note-modal vf-modal">
-    <h2>💬 核实结果</h2>
+    <h2>🔍 按原文核实的结果</h2>
     <input type="hidden" id="vfCurrentId" value="">
     <div class="vf-who" id="vfWho"></div>
     <div class="vf-q" id="vfQ"></div>
     <div class="vf-a" id="vfA"></div>
     <div class="vf-files" id="vfFiles"></div>
-    <div class="vf-tip">答复已经记在这张卡上，卡没有归档、也没有重做。看完再决定：满意就点「✓ 批阅通过，归档」，要改就点「✎ 批阅意见，重做」。</div>
+    <div class="vf-tip">答复已经记在这张卡上，卡没有归档、也没有重做。想让写这份的人解释或改文件，请用卡片上的「🗣 跟作者聊（能改）」。看完再决定：满意就点「✓ 批阅通过，归档」，要改就点「✎ 批阅意见，重做」。</div>
     <div class="modal-ops">
       <button class="btn ghost" id="vfAskAgain">再问一个</button>
       <button class="btn" id="vfClose">看完了</button>
@@ -2727,12 +2727,12 @@ function pendReqCard(it){
     const noOut=(!n)||it.exec_failed;
     const outTip=noOut
       ?'⚠️ 执行没有产出文件（执行器出错或没写盘）。点产出区「🔁 用 workbuddy 补出稿」让内置模型按逐条原文补一份，或直接「批阅意见，重做」。'
-      :`AI 已干完并自检。下面会直接告诉你「只读哪一份」，其它代码、测试记录已经收起来了，不用看。拿不准的地方先点「💬 核实细节」问清楚，卡不会消失；确认不用改后说一声，我再转 Word / 飞书文档等格式。对照当初的交付物/验收标准，满意就批阅通过，不满意写意见让它重做。`;
+      :`AI 已干完并自检。下面会直接告诉你「只读哪一份」，其它代码、测试记录已经收起来了，不用看。拿不准数字/出处就点「🔍 按原文核实（快）」问一句，确认字面意思就点「🗣 跟作者聊（能改）」当面说，卡都不会消失；确认不用改后说一声，我再转 Word / 飞书文档等格式。对照当初的交付物/验收标准，满意就批阅通过，不满意写意见让它重做。`;
     // 身份透明（2026-11-09）：写产出的执行器 ≠ 回答「核实细节」的助手，先说清楚
     const exLabel=esc(it.executor_label||"未记录（老产出）");
     const whoHtml=`<div class="pend-who">
       <span>✍️ 写这份产出：<b>${exLabel}</b></span>
-      <span>💬 核实细节：<b>内置核实助手（独立模型）</b> 回答，只照文档原文说，不是写这份产出的那位</span>
+      <span>🔍 按原文核实：<b>内置核实助手（独立模型）</b> 回答，只照文档原文说，不是写这份产出的那位；想问作者本人请用上面的「跟作者聊」</span>
     </div>`;
     // 2026-11-09：重做时按批阅意见换没换执行器，必须写在新卡上，别再「说了没用」
     const redoExecHtml=it.redo_executor_note
@@ -2848,15 +2848,15 @@ function pendReqCard(it){
         <div class="pend-verify-a">${esc(x.a||"")}</div>
         <div class="pend-verify-at">${esc(String(x.at||"").slice(5,16))} · ${esc(x.answer_who||"内置核实助手（只依据原文）")} · 只是核实，产出没改动</div>
       </div>`).join("");
-      verifyHtml=`<div class="pend-verify"><div class="pend-verify-h">💬 核实记录（${vl.length} 条）· 卡还在待阅队列，问清楚再拍板</div>${rows}</div>`;
+      verifyHtml=`<div class="pend-verify"><div class="pend-verify-h">🔍 原文核实记录（${vl.length} 条）· 卡还在待阅队列，问清楚再拍板</div>${rows}</div>`;
     }
   }
   // 2026-11-10 老黄：一个需求多份产物时，逐份看状态，别整单一个结论
   const arv=(it.artifact_review||[]).filter(x=>x&&x.name);
   const nFail=arv.filter(x=>!x.pass).length, nPass=arv.length-nFail;
   const ops=approval
-    ?`<button class="btn sm ghost" data-act="chat">🗣 直接跟 agent 聊</button>
-      <button class="btn sm ghost" data-act="verify">💬 核实细节</button>
+    ?`<button class="btn sm ghost" data-act="chat" title="问写这份产出的 Codex / Claude，当面说、当场能改；需在本机开终端">🗣 跟作者聊（能改）</button>
+      <button class="btn sm ghost" data-act="verify" title="问系统内置核实助手，只照文档原文答，十几秒出结果，手机也能用">🔍 按原文核实（快）</button>
       ${nFail?`<button class="btn sm ghost" data-act="redo_failed" title="已通过的 ${nPass} 份原样保留，只重做没通过的 ${nFail} 份">↩ 只重做未通过的 ${nFail} 份</button>`:""}
       <button class="btn sm" data-act="approve">✓ 批阅通过，归档</button>
       <button class="btn sm ghost" data-act="redo">✎ 批阅意见，重做</button>`
@@ -3738,8 +3738,8 @@ document.addEventListener("click",e=>{
       return;
     }
     if(btn.dataset.act==="verify"){
-      openNote({title:"核实一个细节（不归档、不重做）",
-        hint:"比如「第 3 段那个数字是哪来的」「这句话有没有出处」。回答你的是系统自带的「内置核实助手」，不是写这份产出的 Codex / DSH；它只照文档原文说，文档没写会直说，也不会替作者解释当时怎么想的。答复记在卡上，卡仍留在待阅队列，核实清楚再决定通过还是重做。",
+      openNote({title:"🔍 按原文核实（不归档、不重做）",
+        hint:"比如「第 3 段那个数字是哪来的」「这句话有没有出处」。回答你的是系统自带的「内置核实助手」，不是写这份产出的 Codex / DSH；它只照文档原文说，文档没写会直说，也不会替作者解释当时怎么想的。想问作者本人、想让它改文件，请用卡片上的「🗣 跟作者聊（能改）」。答复记在卡上，卡仍留在待阅队列，核实清楚再决定通过还是重做。",
         placeholder:"例如：文中「效率提升 30%」这个数字，出处在哪？",
         okText:"问 AI（约几十秒）"},q=>{ pendVerify(id,q,btn); });
       return;
