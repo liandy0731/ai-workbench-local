@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
-"""批阅意见 = 需求变更：说「一个 Excel 表格就行了」就必须按新口径验收（2026-11-10 老黄）。
+"""批阅意见 = 需求变更：说「一个 Excel 表格就行了」就必须按新口径验收（2026-11-10 需求方）。
 
-背景：REQ-20261107-154627 老黄连说三遍「一个 Excel 表格就行了」，产出仍是整套 Agent 系统，
+背景：REQ-20261107-154627 需求方连说三遍「一个 Excel 表格就行了」，产出仍是整套 Agent 系统，
 自批阅还照旧验收标准的 5 条逐条挑毛病（覆盖全流程/系统能跑/演示获认可/月底交付/演示数据）。
 根因是批阅意见只当补丁追加在旧需求后面，旧「交付物/验收标准」继续生效。
 
@@ -11,6 +11,7 @@
 用法：python test_spec_change.py
 """
 import io
+from identity import R  # 身份文案脱敏层
 import json
 import os
 import shutil
@@ -49,17 +50,17 @@ def ok(cond, label):
 
 
 OLD_DRAFT = {
-    "背景": "尔康制药要做制造业 Agent 系统",
+    "背景": R("[[company]]要做制造业 Agent 系统"),
     "要做的事": "开发订单、采购、生产、质检、仓储各环节 Agent",
     "交付物": "一套完整的制造业Agent系统，包括订单、物料采购、生产执行、质检、仓储等模块",
-    "验收标准": ("1. 系统能够覆盖制造业全流程的主要环节；2. 各个Agent能够正常运转并生成有效输出；"
-             "3. 在尔康制药的演示能够获得认可；4. 系统能够在月底前完成优化并交付；"
-             "5. 演示数据能够支撑系统正常运行"),
+    "验收标准": (R("1. 系统能够覆盖制造业全流程的主要环节；2. 各个Agent能够正常运转并生成有效输出；"
+             "3. 在[[company]]的演示能够获得认可；4. 系统能够在月底前完成优化并交付；"
+             "5. 演示数据能够支撑系统正常运行")),
 }
-OPINION = ("我实际上，更希望看到的是一份规划，基于尔康制药这家制造业企业，从订单来了，到成品出库，"
+OPINION = (R("我实际上，更希望看到的是一份规划，基于[[company]]这家制造业企业，从订单来了，到成品出库，"
            "整个流程中，各个环节可以值得做成agent的都有哪些，以及这些agent的定位，目标，"
            "预期能在哪些方面做到提效和赋能。一个Excel表格就行了，你搞这么复杂干嘛呢？"
-           "直接Codex重新出一份")
+           "直接Codex重新出一份"))
 
 
 def session(rid="REQ-SPEC-1", **extra):
@@ -127,7 +128,7 @@ ok(s["deliver_format"] == "xlsx" and ".xlsx" in s["draft"]["验收标准"],
 
 print("\n[4] 执行 prompt：单文件形态，不再要求一页纸导读+分层目录")
 p = da.build_exec_prompt(s)
-ok("需求已按老黄批阅意见变更" in p, "prompt 开头带需求变更说明")
+ok(R("需求已按[[owner]]批阅意见变更") in p, "prompt 开头带需求变更说明")
 ok("旧标准补交系统/文档/代码，一律判不合格" in p, "明确旧交付不算数")
 ok("只放这一份主交付" in p, "交付形态改成单文件")
 ok("★先看我_一页纸验收导读" not in p, "变更后不再要求一页纸导读（那本身是多文件）")
@@ -266,7 +267,7 @@ ok(bool(got_user) and "订单Agent" in got_user[0],
 ok("\ufffd" not in got_user[0], "没有乱码替换字符")
 ok(s10["status"] == "待批阅", "读得懂就正常进待阅")
 
-print("\n[11] Excel 也能用网页看：xlsx → HTML 预览（老黄 2026-11-10）")
+print(R("\n[11] Excel 也能用网页看：xlsx → HTML 预览（[[owner]] 2026-11-10）"))
 dirh = os.path.join(TMP, "out_html")
 os.makedirs(dirh)
 hp = os.path.join(dirh, "规划表.xlsx")
@@ -274,7 +275,7 @@ import xlsxwriter  # noqa: E402
 
 wb = xlsxwriter.Workbook(hp)
 ws = wb.add_worksheet("规划")
-ws.write(0, 0, "尔康制药 Agent 规划")          # A1 大标题
+ws.write(0, 0, R("[[company]] Agent 规划"))          # A1 大标题
 ws.write(1, 0, "范围：订单到成品出库")          # 说明行
 ws.write(2, 0, "序号"); ws.write(2, 1, "环节"); ws.write(2, 2, "Agent")
 ws.write(3, 0, "1"); ws.write(3, 1, "订单"); ws.write(3, 2, "订单Agent")
@@ -288,7 +289,7 @@ ok(len(pre) == 2 and rest and rest[0][0] == "序号",
    "表头行认在第 3 行，标题/说明归前言")
 html = da.xlsx_to_html(hp, subtitle="测试")
 ok("<th>序号</th>" in html and "<th>Agent</th>" in html, "表头渲染正确")
-ok("订单Agent" in html and "尔康制药 Agent 规划" in html, "正文与标题都进页面")
+ok("订单Agent" in html and R("[[company]] Agent 规划") in html, "正文与标题都进页面")
 ok("overflow-x:hidden" in html and "break-word" in html,
    "长文本换行、禁横向滚动（排版硬规则）")
 ok('data-l="环节"' in html, "窄屏卡片式带字段名")
@@ -317,7 +318,7 @@ s11 = da.self_review(s11)
 ok(bool(got2) and "<table" not in got2[0],
    "评审只读表格正文，不把网页版的 HTML 标签当产出")
 
-print("\n[12] 产物级验收：一份过、一份不过，只返工没过的那份（老黄 2026-11-10）")
+print(R("\n[12] 产物级验收：一份过、一份不过，只返工没过的那份（[[owner]] 2026-11-10）"))
 dirp = os.path.join(TMP, "out_multi")
 os.makedirs(dirp)
 good = os.path.join(dirp, "01_总览.md")

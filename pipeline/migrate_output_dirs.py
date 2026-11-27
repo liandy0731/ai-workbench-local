@@ -5,7 +5,7 @@
   python migrate_output_dirs.py --apply    # 真改（先自动备份会话 JSON 到 需求会话/_备份_改名/）
 
 改名只动目录名和 JSON 里的 output_dir，目录内容一个字节都不改。
-老黄 2026-11-08：纯编号看不出这单是干什么的，翻目录全靠猜。
+需求方 2026-11-08：纯编号看不出这单是干什么的，翻目录全靠猜。
 """
 import glob
 import json

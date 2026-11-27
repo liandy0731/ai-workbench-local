@@ -5,6 +5,7 @@
 用法：python test_ask_workbench.py
 """
 import json
+from identity import R  # 身份文案脱敏层
 import os
 import sys
 import tempfile
@@ -53,7 +54,7 @@ def session(status="asking", title="测试需求"):
             "round": 2, "questions": ["交付物到底要几页？", "截止时间按哪版？", "要不要附原始数据？"],
             "material_gap": "原文提到 2 个附件，本次只收到文件名",
             "draft": {"背景": "录音里提到要做一份汇报", "要做的事": "整理成文",
-                      "交付物": "一页纪要", "验收标准": "老黄点头"},
+                      "交付物": "一页纪要", "验收标准": R("[[owner]]点头")},
             "history": [], "output_dir": None}
 
 

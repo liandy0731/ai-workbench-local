@@ -1,9 +1,9 @@
 # -*- coding: utf-8 -*-
 """进门分流：素材进门先出一份纪要，再逐条分流「归档 / 落事项 / 转需求」。
 
-2026-11-11 17:1x 老黄拍板的铁律（覆盖当天上午的四选一）：
+2026-11-11 17:1x 需求方拍板的铁律（覆盖当天上午的四选一）：
   **不管什么内容，进门一律先出一份纪要**（会议纪要 / 内容汇总 / 内容总结），
-  再由老黄看着纪要逐条定去向（req_dispatch 分流卡）：
+  再由需求方看着纪要逐条定去向（req_dispatch 分流卡）：
     只归档 → 留在纪要里，不派活、不建事项
     落事项 → 进事项管理，不走出稿流水线
     转需求 → 生成子需求，独立追问 → 评审 → 派活 → 批阅
@@ -14,12 +14,13 @@
   REQ-20261107-154627（整份判错整单返工）就是旁路的代价，别再开回去。
 
 设计约束：
-- 不额外调 LLM。建议用规则给，老黄在进门卡上改一下即可（判定权本来就在他，
-  ANALYST_SYSTEM 里「不替老黄判类型」那条硬规则继续有效，我们没有推翻它）。
+- 不额外调 LLM。建议用规则给，需求方在进门卡上改一下即可（判定权本来就在他，
+  ANALYST_SYSTEM 里「不替需求方判类型」那条硬规则继续有效，我们没有推翻它）。
 - 主素材一条记录不拆散，保留原始全文；条目去向只记在分流结果里。
 - 归档条目不进 _run_round / 不进待审队列 / 不派执行器。
 """
 import os
+from identity import R  # 身份文案脱敏层
 import re
 import json
 from datetime import datetime
@@ -32,7 +33,7 @@ ROUTE_LABELS = {
     "mixed": "整份按段处置（已取消，改走纪要分流）",
 }
 
-# 2026-11-11 老黄定的顺序：先把素材整理成一份纪要，再由他看着纪要
+# 2026-11-11 需求方定的顺序：先把素材整理成一份纪要，再由他看着纪要
 # 逐条决定「哪些直接归档 / 哪些落事项 / 哪些升级为需求」。
 # 之前是「先判处置再出稿」，等于让他看转写原文猜结论，判错就整单返工。
 ITEM_ROUTE_LABELS = {
@@ -66,7 +67,7 @@ _ACTION_RE = re.compile(
 
 
 def source_kind(source_file, material=""):
-    """录音 / 微信聊天 / 普通文档。只用于给出稿模板选默认，不替老黄判处置。"""
+    """录音 / 微信聊天 / 普通文档。只用于给出稿模板选默认，不替需求方判处置。"""
     low = str(source_file or "").lower()
     if low.endswith(_AUDIO_EXT):
         return "recording"
@@ -89,7 +90,7 @@ def split_segments(material, source_file="", max_segs=6):
     """把一段素材切成可勾选的片段，每段带定位信息和建议处置。
 
     录音按时间戳分桶，聊天/文档按行分桶。不做语义切分（那要调模型），
-    只给老黄一个「哪几分钟/哪一段」的抓手，最终由他勾。
+    只给需求方一个「哪几分钟/哪一段」的抓手，最终由他勾。
     """
     try:
         import material_brief
@@ -126,7 +127,7 @@ def split_segments(material, source_file="", max_segs=6):
 
 
 def suggest_intake(source_file, material, brief=None):
-    """进门卡的**建议**（不是判定）。老黄可一键改成别的。
+    """进门卡的**建议**（不是判定）。需求方可一键改成别的。
 
     2026-11-11 改口径：**默认建议先出纪要**。理由是判定该建立在「整理想清楚的
     事实」上，而不是建立在转写原文上——录音/聊天里议题和派活混在一起，
@@ -167,7 +168,7 @@ def suggest_intake(source_file, material, brief=None):
 
 
 def validate_decision(decision):
-    """老黄在进门卡上提交的处置，做严格校验，别让前端乱传把状态机搞坏。
+    """需求方在进门卡上提交的处置，做严格校验，别让前端乱传把状态机搞坏。
 
     2026-11-11 17:1x 铁律：进门唯一处置就是「先出纪要」。老口径的
     archived / extract / mixed 一律并回 digest（分流卡上可整批转需求/归档），
@@ -247,7 +248,7 @@ def deliverable_spec(doc_kind):
 
 def digest_system(doc_kind, with_dispatch=False):
     label = DOC_KIND_LABELS.get(doc_kind, "内容总结")
-    base = (f"你是老黄的素材整理助手。请把下面的【逐条原文】整理成「{label}」。\n"
+    base = (R(f"你是[[owner]]的素材整理助手。请把下面的【逐条原文】整理成「{label}」。\n"
             "硬规则：\n"
             "1. 只写原文里有的内容，不许补、不许推测、不许『合理补全』；\n"
             "2. 每条要点都要标出处（录音给时间戳、聊天给说话人和时间、文档给原文位置）；\n"
@@ -255,14 +256,14 @@ def digest_system(doc_kind, with_dispatch=False):
             "不许凭文件名猜内容，不许写免责声明式的话把能力缺失合理化成任务边界；\n"
             "4. 这是归档留存稿，不是需求稿：不要写『建议下一步』『待办拆解』『验收标准』，"
             "也不要生成任何代码或方案；\n"
-            "5. 直接输出完整 Markdown 正文，不要包在代码块里，不要写开场白。")
+            "5. 直接输出完整 Markdown 正文，不要包在代码块里，不要写开场白。"))
     if not with_dispatch:
         return base
-    return base + "\n\n6. 正文写完后，另起一段，**原样**输出分流清单（前端会隐藏掉，老黄靠它拍板）：\n" \
+    return base + R("\n\n6. 正文写完后，另起一段，**原样**输出分流清单（前端会隐藏掉，[[owner]]靠它拍板）：\n") \
         + dispatch_block_spec()
 
 
-# 「按事拆」清单规则（2026-11-11 老黄纠正：一件事务拆成十条）。
+# 「按事拆」清单规则（2026-11-11 需求方纠正：一件事务拆成十条）。
 # 纪要出稿顺手拆条、以及事后重拆（rebuild_dispatch_items）共用这一份口径。
 def dispatch_block_spec():
     return (
@@ -291,9 +292,9 @@ def dispatch_block_spec():
 
 def rebuild_system():
     """事后重拆清单的系统提示：纪要正文不动，只按「按事拆」重出分流清单。"""
-    return ("你是老黄的素材整理助手。下面给你一份已经整理好的纪要正文，"
+    return (R("你是[[owner]]的素材整理助手。下面给你一份已经整理好的纪要正文，"
             "请只按「按事拆」规则拆出分流清单，**不要改动、不要扩写纪要正文**，"
-            "直接输出机器可读块：\n" + dispatch_block_spec())
+            "直接输出机器可读块：\n") + dispatch_block_spec())
 
 
 def dispatch_block(items):
@@ -435,7 +436,7 @@ def fallback_items(text):
 
 
 def validate_dispatch(picks):
-    """老黄在分流卡上提交的逐条去向，严格校验后返回干净结构。"""
+    """需求方在分流卡上提交的逐条去向，严格校验后返回干净结构。"""
     if not isinstance(picks, list) or not picks:
         raise ValueError("请至少给一条指定去向")
     out = []

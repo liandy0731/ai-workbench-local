@@ -9,6 +9,7 @@
 依赖: 仅 Python 标准库（无需 pip install）
 """
 import json
+from identity import R  # 身份文案脱敏层
 import sys
 import os
 from datetime import datetime, date
@@ -65,10 +66,10 @@ def main():
     projs = state.get("projects", [])
     tasks = state.get("tasks", [])
     cfg_path = os.path.join(BASE, "config.json")
-    user = "老黄"
+    user = R("[[owner]]")
     if os.path.exists(cfg_path):
         with open(cfg_path, encoding="utf-8") as f:
-            user = json.load(f).get("user_name", "老黄")
+            user = json.load(f).get("user_name", R("[[owner]]"))
 
     today = date.today()
 

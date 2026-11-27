@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""追问队列七条优化（2026-11-07 17:37 老黄）回归单测。
+"""追问队列七条优化（2026-11-07 17:37 需求方）回归单测。
 
 覆盖：① 分部分概要 ③ 补充后更新要点 ⑤ 历轮问答/类型变更/红色星标
       ⑥ 3 轮上限 + 每轮 5 问 ⑦ 回答附件入库
@@ -8,6 +8,7 @@
 用法：python test_ask_refine.py
 """
 import base64
+from identity import R  # 身份文案脱敏层
 import json
 import os
 import re
@@ -48,7 +49,7 @@ MAT = "\n".join([
     "[00:01] 说话人0：今天咱们把人力资源系统的需求先过一下，背景是集团要求各部门数字化",
     "[00:20] 说话人1：要选人育人用人留人淘汰人五个维度，功能清单要列出来",
     "[01:05] 说话人0：演示数据不能是真的生产数据，用构造数据做展示",
-    "[01:40] 说话人1：决定下周三之前把功能清单发给超哥确认，负责人是小李",
+    R("[01:40] 说话人1：决定下周三之前把功能清单发给[[leader]]确认，负责人是小李"),
     "[02:10] 说话人0：获客系统的主动搜还要再定，风险是数据来源没确认",
     "[02:40] 说话人1：另外培训时间没定，是不是先只做人力资源部门也要再确认",
 ])
@@ -80,7 +81,7 @@ def session(rid="REQ-20261107-REF01", **kw):
     return s
 
 
-print("=== 1. 分部分概要（老黄第 1 条：不铺原文，给几个部分几个小点）===")
+print(R("=== 1. 分部分概要（[[owner]]第 1 条：不铺原文，给几个部分几个小点）==="))
 b = mb.build_brief(MAT, "会议.m4a", ["五个维度有哪些功能？"])
 ol = b["outline"]
 ok(1 <= len(ol) <= mb.OUTLINE_MAX_PARTS, "概要分 1-4 个部分")
@@ -105,7 +106,7 @@ bad = {"内容概要": [{"部分": "瞎编", "点": [{"点": "编的内容", "�
 bb = mb.build_brief(MAT, "会议.m4a", [], bad)
 ok(bb["outline_mode"] == "rule", "引句全对不上时整份退回规则层，不拿推测当事实")
 mixed = {"内容概要": [{"部分": "混合", "点": [
-    {"点": "真的读到", "原文": "决定下周三之前把功能清单发给超哥确认"},
+    {"点": "真的读到", "原文": R("决定下周三之前把功能清单发给[[leader]]确认")},
     {"点": "没核对上", "原文": "这句原文里不存在"}]}]}
 bm = mb.build_brief(MAT, "会议.m4a", [], mixed)
 pts = bm["outline"][0]["points"]
@@ -114,7 +115,7 @@ ok(pts[1]["src"] == "AI 归纳·引句未核对", "未核对条有明确标识")
 ok(mb.validate_quote(" 要选人育人用人 ", MAT) is True, "引句核对忽略空白差异")
 ok(mb.validate_quote("太短", MAT) is False, "过短引句不算核对通过")
 
-print("=== 3. 补充后更新要点（老黄第 3 条）===")
+print(R("=== 3. 补充后更新要点（[[owner]]第 3 条）==="))
 hist = [
     {"round": 1, "questions": ["五个维度有哪些功能？"],
      "answer": "1. 五个维度先只做人力资源部门\n2. 演示数据用构造数据，不用真生产数据",
@@ -133,11 +134,11 @@ bh = mb.build_brief(MAT, "会议.m4a", [], None, hist)
 ok(bh["outline_updated_round"] == 2, "概要标记已更新到第 2 轮补充")
 last = bh["outline"][-1]
 ok(last.get("from_answers") is True and "补充" in last["part"], "最后一块是补充后新增/确认要点")
-ok(all(pt["checked"] for pt in last["points"]), "补充要点来源是老黄回答，标可信")
+ok(all(pt["checked"] for pt in last["points"]), R("补充要点来源是[[owner]]回答，标可信"))
 bs = mb.brief_for_session(session(ask_history=hist))
 ok(bs["outline_updated_round"] == 2, "会话生成速览会带上 ask_history")
 
-print("=== 4. 追问 3 轮 / 每轮 5 问硬规则（老黄第 6 条）===")
+print(R("=== 4. 追问 3 轮 / 每轮 5 问硬规则（[[owner]]第 6 条）==="))
 ok(da.MAX_ROUNDS == 3, "最多 3 轮追问")
 ok(da.MAX_QUESTIONS == 5, "每轮最多 5 个问题")
 A = da.ANALYST_SYSTEM
@@ -165,12 +166,12 @@ r4 = da._run_round(s4)
 ok(r4["status"] == "ready" and r4["questions"] == [],
    "第 4 轮不再追问，强制出需求稿")
 ok(any("追问上限" in p or "最后一轮" in p for p in pushed),
-   "到轮次上限时飞书明确告知停止追问、由老黄拍板")
+   R("到轮次上限时飞书明确告知停止追问、由[[owner]]拍板"))
 ok(any("分部分概要" in p for p in pushed), "飞书推送改成分部分概要，不再铺原文摘句")
 da._save = old_save
 da._llm = old_llm
 
-print("=== 5. 历轮问答台账 + 上次类型带入/变更（老黄第 5 条）===")
+print(R("=== 5. 历轮问答台账 + 上次类型带入/变更（[[owner]]第 5 条）==="))
 s = session()
 da.record_questions(s)
 ok(s["ask_history"][0]["questions"] == s["questions"], "本轮问题写进台账")
@@ -221,7 +222,7 @@ c2 = card(s2["id"])
 ok(c2["prev_route"] == "extract",
    "新一轮追问卡的「上一轮类型」取最近已答轮（下拉默认带入）")
 
-print("=== 6. 回答里贴图片/上传文件（老黄第 7 条）===")
+print(R("=== 6. 回答里贴图片/上传文件（[[owner]]第 7 条）==="))
 sa = session(rid="REQ-20261107-REF02", round=2)
 txt = "这是一份补充要点：交付物只要一页纪要".encode("utf-8")
 att = [{"name": "../逃逸/补充.txt", "data": base64.b64encode(txt).decode()}]
@@ -275,12 +276,12 @@ except ValueError as e:
 
 # 标题编辑：只改标题，不动状态，不重跑模型
 da._sync_workbench(s5b, "req_ask")
-r = serve.handle_req_title({"id": s5["id"], "title": "11-04 人力资源五个维度（超哥）"})
-ok(r["ok"] and r["title"] == "11-04 人力资源五个维度（超哥）", "标题保存成功")
+r = serve.handle_req_title({"id": s5["id"], "title": R("11-04 人力资源五个维度（[[leader]]）")})
+ok(r["ok"] and r["title"] == R("11-04 人力资源五个维度（[[leader]]）"), "标题保存成功")
 ok(da._load(s5["id"])["title"] == r["title"], "会话档案标题同步更新")
 ok(card(s5["id"])["title"] == r["title"], "工作台卡片标题同步更新")
 ok(da._load(s5["id"])["status"] == s5b["status"], "改标题不改状态")
-ok(da._load(s5["id"])["title_edited_by"] == "老黄", "记录是老黄手动改的标题")
+ok(da._load(s5["id"])["title_edited_by"] == R("[[owner]]"), R("记录是[[owner]]手动改的标题"))
 
 print("=== 8. 前端结构：概要 / 红星 / 历史 / 附件 / 展开状态保持 ===")
 html = open(os.path.join(WORKBENCH_DIR, "dashboard.html"), encoding="utf-8").read()

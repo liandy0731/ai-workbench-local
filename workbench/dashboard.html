@@ -4,7 +4,7 @@
 <meta charset="utf-8" data-page-node-id="w2SefWLlFP8NbnkpU5Up2G">
 <meta name="viewport" content="width=device-width,initial-scale=1" data-page-node-id="Bh3ROLla1kaRXMcxFCr02w">
 <meta http-equiv="Cache-Control" content="no-store, must-revalidate" data-page-node-id="jSmhVaf3oWXsbLFwphqVSe">
-<title>老黄智能工作台 · 可编辑看板 v5</title>
+<title>需求方智能工作台 · 可编辑看板 v5</title>
 <style>
 :root{--primary:#6366F1;--bg:#f5f6fa;--card:#fff;--text:#1f2330;--muted:#6b7280;--border:#e6e8ef;}
 *{box-sizing:border-box;margin:0;padding:0;}
@@ -75,7 +75,7 @@ tr.closed td{background:#fbfbfc;color:var(--muted);}
 .note-hint{font-size:12px;color:var(--muted);line-height:1.6;margin-bottom:10px;word-break:break-word;overflow-wrap:anywhere;white-space:pre-line;max-height:32vh;overflow:auto;}
 .note-modal textarea{width:100%;box-sizing:border-box;min-height:170px;padding:10px 12px;border:1px solid var(--border);border-radius:8px;font-size:14px;line-height:1.7;font-family:inherit;resize:vertical;word-break:break-word;overflow-wrap:anywhere;}
 .note-modal .modal-ops{flex-wrap:wrap;}
-/* 2026-11-25 老黄：跟干活的 agent 当面聊。浅底深字、一律自动换行，不出现横向滚动。 */
+/* 2026-11-25 需求方：跟干活的 agent 当面聊。浅底深字、一律自动换行，不出现横向滚动。 */
 .chat-modal{width:min(680px,100%);max-width:100%;box-sizing:border-box;max-height:88vh;overflow:auto;min-width:0;}
 .chat-modal h2{margin-bottom:6px;}
 .chat-lead{font-size:12.5px;color:var(--muted);line-height:1.7;margin:4px 0 12px;word-break:break-word;overflow-wrap:anywhere;min-width:0;}
@@ -90,7 +90,7 @@ tr.closed td{background:#fbfbfc;color:var(--muted);}
 .chat-msg.err{color:#b42318;}
 .chat-modal textarea{width:100%;box-sizing:border-box;min-height:76px;padding:9px 11px;border:1px solid var(--border);border-radius:8px;font-size:13px;line-height:1.6;font-family:inherit;resize:vertical;word-break:break-word;overflow-wrap:anywhere;}
 .chat-modal .modal-ops .btn{flex:0 1 auto;min-width:0;white-space:normal;text-align:center;}
-/* 核实答复结果弹窗（2026-11-09 15:36 老黄：问完看不到回答）。
+/* 核实答复结果弹窗（2026-11-09 15:36 需求方：问完看不到回答）。
    答案当场摊开看，不让人去长卡片里翻；内容一律自动换行，不出现横向滚动。 */
 .vf-modal{width:min(640px,100%);max-width:100%;box-sizing:border-box;max-height:86vh;overflow:auto;min-width:0;}
 .vf-modal h2{margin-bottom:8px;}
@@ -99,10 +99,10 @@ tr.closed td{background:#fbfbfc;color:var(--muted);}
 .vf-a{font-size:14px;line-height:1.85;color:var(--text);white-space:pre-wrap;word-break:break-word;overflow-wrap:anywhere;background:#f6f9ff;border:1px solid #d7e3f5;border-radius:10px;padding:12px 14px;max-height:42vh;overflow:auto;min-width:0;}
 .vf-files{font-size:11.5px;color:var(--muted);line-height:1.7;margin-top:9px;word-break:break-word;overflow-wrap:anywhere;min-width:0;}
 .vf-tip{font-size:12px;color:var(--muted);line-height:1.7;margin-top:10px;padding:8px 10px;background:#fff8e8;border:1px solid #f0d9a8;border-radius:8px;word-break:break-word;overflow-wrap:anywhere;min-width:0;}
-/* 2026-11-18 老黄：看纪要全文改成弹窗，不要塞在卡片最下面找不到。
+/* 2026-11-18 需求方：看纪要全文改成弹窗，不要塞在卡片最下面找不到。
    浅色底 + 深字，正文区独立滚动，表格/长句一律自动换行，不出横向滚动条。 */
 .minutes-modal{width:min(1320px,100%);max-width:100%;box-sizing:border-box;max-height:88vh;display:flex;flex-direction:column;overflow:hidden;min-width:0;}
-/* 2026-11-21 老黄：纪要左 / 纠错右并排常显，边读边改；窄屏自动改上下堆叠 */
+/* 2026-11-21 需求方：纪要左 / 纠错右并排常显，边读边改；窄屏自动改上下堆叠 */
 .minutes-split{display:flex;gap:12px;flex:1;min-height:0;min-width:0;}
 .minutes-split>*{min-width:0;}
 @media(max-width:860px){.minutes-split{flex-direction:column;}.minutes-split>*{flex:1 1 auto !important;}}
@@ -117,7 +117,7 @@ tr.closed td{background:#fbfbfc;color:var(--muted);}
 .minutes-body th{background:#f4f6fb;color:#3d4653;}
 .minutes-body blockquote{border-left:3px solid #cddcff;background:#f7faff;padding:8px 11px;margin:0 0 10px;color:#4a5568;}
 .minutes-body pre{white-space:pre-wrap;word-break:break-word;overflow-wrap:anywhere;background:#f6f7fb;border:1px solid var(--border);border-radius:8px;padding:9px 11px;font-size:12px;}
-/* 2026-11-21 老黄：纪要弹窗「✎ 纠错替换」——错词→正确词，一次同步纪要/转写/Q卡片 */
+/* 2026-11-21 需求方：纪要弹窗「✎ 纠错替换」——错词→正确词，一次同步纪要/转写/Q卡片 */
 .mc-panel{flex:1 1 42%;min-height:0;min-width:0;overflow:auto;margin:0;padding:12px 14px;background:#f8faff;border:1px solid var(--border);border-radius:10px;word-break:break-word;overflow-wrap:anywhere;}
 .mc-panel h3{font-size:14px;color:#1b4bb8;margin-bottom:8px;}
 .mc-panel.hide{display:none;}
@@ -134,7 +134,7 @@ tr.closed td{background:#fbfbfc;color:var(--muted);}
 .mc-result .ok{color:#137333;font-weight:600;}
 .mc-result .warn{color:#a32d2d;font-weight:600;}
 .pend-verify.flash{box-shadow:0 0 0 3px #b5d4f4;}
-/* 21:51 老黄：所有弹窗要能拖动，拖开看被挡住的数据 */
+/* 21:51 需求方：所有弹窗要能拖动，拖开看被挡住的数据 */
 .modal-drag-handle{cursor:move;user-select:none;-webkit-user-select:none;touch-action:none;}
 .modal.dragging{opacity:.97;box-shadow:0 16px 48px rgba(0,0,0,.28);}
 .empty{color:var(--muted);font-size:13px;padding:24px;text-align:center;background:#fff;border-radius:12px;border:1px dashed var(--border);}
@@ -171,7 +171,7 @@ tr.closed td{background:#fbfbfc;color:var(--muted);}
 .grp.dragging{opacity:.5;}
 .grp.drop-before>.grp-head{box-shadow:inset 0 3px 0 #6366f1;}
 .grp.drop-after>.grp-head{box-shadow:inset 0 -3px 0 #6366f1;}
-/* 2026-11-12 老黄：5 列太挤 → 舒适 340px 封顶（宽屏 3–4 列），紧凑档可切回 260px */
+/* 2026-11-12 需求方：5 列太挤 → 舒适 340px 封顶（宽屏 3–4 列），紧凑档可切回 260px */
 .tgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(340px,100%),1fr));gap:12px;align-items:start;}
 body.tight .tgrid{grid-template-columns:repeat(auto-fill,minmax(min(260px,100%),1fr));}
 .tgrid>*{min-width:0;}
@@ -201,7 +201,7 @@ body.tight .tgrid{grid-template-columns:repeat(auto-fill,minmax(min(260px,100%),
 .tcard-links.tcard-menu{display:none;padding:2px 0 0;}
 .tcard-links.tcard-menu.open{display:block;}
 .tcard-more{align-self:flex-start;}
-/* ===== 执行中页卡（2026-11-09 老黄：后台有多少活、谁在干） ===== */
+/* ===== 执行中页卡（2026-11-09 需求方：后台有多少活、谁在干） ===== */
 #runningPanel.hide{display:none;}
 .run-hint{font-size:11.5px;color:var(--muted);font-weight:400;}
 .run-intro{font-size:12.5px;color:var(--muted);line-height:1.75;background:#fafbff;border:1px solid var(--border);border-radius:9px;padding:9px 12px;margin-bottom:12px;word-break:break-word;overflow-wrap:anywhere;}
@@ -234,9 +234,9 @@ details.run-tech{margin-top:8px;font-size:11.5px;color:var(--muted);}
 details.run-tech summary{cursor:pointer;}
 details.run-tech pre{white-space:pre-wrap;word-break:break-all;overflow-wrap:anywhere;background:#fafbff;padding:7px 9px;border-radius:7px;font-size:11.5px;}
 @media(max-width:860px){.run-time{margin-left:0;}}
-/* ===== 已完成页卡（2026-11-11 老黄：处理完的需求要能回头找资料） ===== */
+/* ===== 已完成页卡（2026-11-11 需求方：处理完的需求要能回头找资料） ===== */
 #donePanel.hide{display:none;}
-/* 2026-11-11 老黄：往上滚的时候，页卡条 + 搜索/筛选整块留在顶上，方便一边翻一边找资料。
+/* 2026-11-11 需求方：往上滚的时候，页卡条 + 搜索/筛选整块留在顶上，方便一边翻一边找资料。
    两层吸顶：.wb-tabs（sticky top:0）+ .done-sticky（top = 页卡条实测高度，随换行自动更新）。
    高度用 JS 写进 --tabsH，窄屏页卡换成两行时也不用改 CSS。 */
 .done-sticky{position:sticky;top:var(--tabsH,64px);z-index:39;background:var(--bg);
@@ -321,7 +321,7 @@ details.run-tech pre{white-space:pre-wrap;word-break:break-all;overflow-wrap:any
 .pend-gap{background:#fff5f0;border:1px solid #ffc9a8;border-radius:8px;padding:9px 11px;margin-bottom:9px;}
 .pend-gap .pend-sec-k{color:#c2410c;}
 .pend-ask-tip{font-size:11.5px;color:var(--muted);line-height:1.6;word-break:break-word;overflow-wrap:anywhere;}
-/* 追问卡·素材速览（2026-11-07 老黄：回答前先看清读到了什么、这问对应哪段原文） */
+/* 追问卡·素材速览（2026-11-07 需求方：回答前先看清读到了什么、这问对应哪段原文） */
 .pend-brief{background:#f7f9fc;border:1px solid #dde5ef;border-radius:10px;padding:11px 12px;margin-bottom:11px;min-width:0;}
 .pend-brief-top{display:flex;flex-wrap:wrap;gap:8px;align-items:baseline;margin-bottom:5px;}
 .pend-brief-tag{font-size:13px;font-weight:700;color:#1f4e79;}
@@ -357,13 +357,13 @@ details.run-tech pre{white-space:pre-wrap;word-break:break-all;overflow-wrap:any
 .pend-out details{margin-bottom:6px;}
 .pend-out summary{cursor:pointer;font-size:12.5px;font-weight:600;color:#2f6fed;}
 .pend-out pre{white-space:pre-wrap;word-break:break-word;max-height:300px;overflow:auto;font-size:12px;background:#f7f8fa;padding:8px;border-radius:7px;line-height:1.55;margin:6px 0 0;}
-/* 21:58 老黄：文档交付物审阅版统一 HTML，卡片里只给清单+超链接 */
+/* 21:58 需求方：文档交付物审阅版统一 HTML，卡片里只给清单+超链接 */
 .out-file{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;min-width:0;padding:6px 2px;border-bottom:1px dashed var(--border);font-size:12.5px;word-break:break-word;overflow-wrap:anywhere;}
 .out-file:last-child{border-bottom:0;}
 .out-icon{flex:0 0 auto;}
 .out-prev{display:inline-block;font-size:12px;font-weight:700;color:#2f6fed;background:#eef4ff;border:1px solid #c9dbff;border-radius:6px;padding:2px 10px;text-decoration:none;white-space:nowrap;}
 .out-prev:hover{background:#dfeaff;}
-/* 2026-11-09 老黄：产品经理只要读文档，别把 40 个代码/日志文件平铺给他 */
+/* 2026-11-09 需求方：产品经理只要读文档，别把 40 个代码/日志文件平铺给他 */
 .out-guide{background:#f2f8f3;border:1px solid #cfe6d3;border-radius:10px;padding:10px 12px;margin:2px 0 12px;min-width:0;word-break:break-word;overflow-wrap:anywhere;}
 .out-guide-h{font-size:13.5px;font-weight:700;color:#1d6b37;line-height:1.6;margin-bottom:7px;}
 .out-guide-one{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;min-width:0;font-size:13px;font-weight:600;color:#222;word-break:break-word;overflow-wrap:anywhere;}
@@ -382,7 +382,7 @@ details.run-tech pre{white-space:pre-wrap;word-break:break-all;overflow-wrap:any
 .out-tech>summary{cursor:pointer;font-size:12px;color:#777;font-weight:600;word-break:break-word;overflow-wrap:anywhere;}
 .out-tech .out-file{font-size:11.5px;color:#888;}
 .out-tech .out-icon{filter:grayscale(1);opacity:.7;}
-/* 2026-11-09 老黄：批阅中先核实细节，问清楚再决定通过/重做 */
+/* 2026-11-09 需求方：批阅中先核实细节，问清楚再决定通过/重做 */
 .pend-verify{margin:10px 0 2px;border:1px solid #d7e3f5;border-radius:9px;background:#f6f9ff;padding:8px 10px;min-width:0;word-break:break-word;overflow-wrap:anywhere;}
 .pend-verify-h{font-size:12px;font-weight:700;color:#2f6fed;margin-bottom:6px;line-height:1.6;}
 .pend-verify-item{border-top:1px dashed #d9e4f6;padding:6px 0 2px;min-width:0;}
@@ -390,7 +390,7 @@ details.run-tech pre{white-space:pre-wrap;word-break:break-all;overflow-wrap:any
 .pend-verify-q{font-size:12px;font-weight:600;color:#333;line-height:1.6;}
 .pend-verify-a{font-size:12.5px;color:#222;line-height:1.7;white-space:pre-wrap;margin-top:3px;}
 .pend-verify-at{font-size:10.5px;color:#889;margin-top:3px;line-height:1.6;word-break:break-word;overflow-wrap:anywhere;}
-/* 谁写的 / 谁答的：身份透明，别让老黄以为在问作者（2026-11-09） */
+/* 谁写的 / 谁答的：身份透明，别让需求方以为在问作者（2026-11-09） */
 .pend-who{display:flex;flex-wrap:wrap;gap:6px 14px;margin:0 0 8px;padding:6px 9px;border:1px solid #e2e8f4;border-radius:8px;background:#fafbfe;font-size:11.5px;color:#5a6478;line-height:1.6;min-width:0;word-break:break-word;overflow-wrap:anywhere;}
 .pend-who>span{min-width:0;}
 .pend-who b{color:#2f4a7a;font-weight:700;}
@@ -418,7 +418,7 @@ details.run-tech pre{white-space:pre-wrap;word-break:break-all;overflow-wrap:any
   .pend-ops .btn{flex:1 1 auto;text-align:center;}
 }
 @media (max-width:860px){table{font-size:12px;}th,td{padding:8px;}}
-/* ===== 四页卡（2026-11-07 老黄：工作台分追问/待审/事项管理/待阅） ===== */
+/* ===== 四页卡（2026-11-07 需求方：工作台分追问/待审/事项管理/待阅） ===== */
 .wb-tabs{display:flex;flex-wrap:wrap;position:sticky;top:0;z-index:40;background:var(--bg);gap:8px;margin:0 -24px 14px;padding:10px 24px;border-bottom:2px solid var(--border);}
 .wb-tab{display:flex;align-items:center;gap:7px;min-width:0;padding:9px 14px;border:1px solid var(--border);border-radius:10px 10px 0 0;background:#fff;color:var(--muted);font-size:13.5px;font-family:inherit;cursor:pointer;word-break:break-word;overflow-wrap:anywhere;}
 .wb-tab:hover{color:var(--primary);border-color:#c7ccf5;}
@@ -444,7 +444,7 @@ details.run-tech pre{white-space:pre-wrap;word-break:break-all;overflow-wrap:any
 .wb-tab-plus.hide{display:none;}
 .wb-tab.active .wb-tab-plus{color:#FFD2D2;}
 @media (max-width:860px){.wb-tab{flex:1 1 44%;justify-content:center;}.wb-round-tip{margin-left:0;flex:1 1 100%;}}
-/* ===== 17:37 老黄七条反馈：概要 / 历史问答 / 红星 / 附件 ===== */
+/* ===== 17:37 需求方七条反馈：概要 / 历史问答 / 红星 / 附件 ===== */
 .pend-outline{margin:9px 0 4px;}
 .pend-outline-part{margin:0 0 9px;padding:2px 0 2px 10px;border-left:2px solid #e0d7c3;min-width:0;}
 .pend-outline-h{font-size:12.5px;font-weight:700;color:#8a5b00;margin-bottom:4px;word-break:break-word;overflow-wrap:anywhere;}
@@ -480,7 +480,7 @@ details.run-tech pre{white-space:pre-wrap;word-break:break-all;overflow-wrap:any
 .note-att-chip{display:inline-flex;align-items:center;gap:5px;max-width:100%;background:#eef6ff;border:1px solid #bcd9ff;border-radius:14px;padding:3px 9px;font-size:11.5px;color:#1f4e79;word-break:break-word;overflow-wrap:anywhere;min-width:0;}
 .note-att-chip button{border:0;background:transparent;color:#a33;cursor:pointer;font-size:13px;line-height:1;padding:0;}
 .note-answer-t{font-size:12.5px;font-weight:700;color:var(--text);margin:8px 0 5px;}
-/* ===== 18:26 老黄：追问卡改左右结构（左＝问题+回答框，右＝原件读取内容），免得来回拖鼠标 ===== */
+/* ===== 18:26 需求方：追问卡改左右结构（左＝问题+回答框，右＝原件读取内容），免得来回拖鼠标 ===== */
 .pend-ask-split{display:grid;grid-template-columns:minmax(0,1.05fr) minmax(0,1fr);gap:12px;align-items:start;}
 .pend-ask-split>*{min-width:0;}
 .pend-ask-left{display:flex;flex-direction:column;gap:9px;min-width:0;}
@@ -532,7 +532,7 @@ details.run-tech pre{white-space:pre-wrap;word-break:break-all;overflow-wrap:any
 .intake-seg label{margin-right:8px;white-space:normal;cursor:pointer}
 .intake-note{font-size:12px;color:#5b6470;margin-top:10px;line-height:1.7;word-break:break-word;overflow-wrap:anywhere}
 /* 2026-11-11 纪要分流卡：先出纪要，再逐条挑「只归档 / 落事项 / 转需求」。
-   一律浅底深字，卡片式布局，不出现横向滚动条（老黄的硬规矩）。 */
+   一律浅底深字，卡片式布局，不出现横向滚动条（需求方的硬规矩）。 */
 .disp-head{background:#fff;border:1px solid var(--border);border-radius:9px;padding:10px 12px;
   font-size:12.5px;line-height:1.75;color:#3d4653;word-break:break-word;overflow-wrap:anywhere}
 .disp-head b{color:#1b4bb8}
@@ -618,7 +618,7 @@ tr.task-flash td{background:#eaf2ff!important}
 </style>
 </head>
 <body data-page-node-id="h9TgLFsjt2DtbZLHxsD08D">
-<header data-page-node-id="cpqZJrAeXqZkzUiRRwsBpN"><h1 data-page-node-id="9z2iYGTZM5wQU9VHWoDXRx">🧰 老黄智能工作台</h1><span class="sub" data-page-node-id="SMYDOm3pIwQ9KD1kuhNDEw"><span data-page-node-id="bOMspX1H16q419Gu9pewuk">本地可编辑看板 · 数据存于 workbench/data.json · 所有改动自动保存</span></span><span class="conn" id="conn" data-page-node-id="0jmXklIB00bjziMwh3txnw">连接检测中…</span><div id="headerOps" data-page-node-id="12QgBAdyCgDyK69u72Oaog">
+<header data-page-node-id="cpqZJrAeXqZkzUiRRwsBpN"><h1 data-page-node-id="9z2iYGTZM5wQU9VHWoDXRx">🧰 需求方智能工作台</h1><span class="sub" data-page-node-id="SMYDOm3pIwQ9KD1kuhNDEw"><span data-page-node-id="bOMspX1H16q419Gu9pewuk">本地可编辑看板 · 数据存于 workbench/data.json · 所有改动自动保存</span></span><span class="conn" id="conn" data-page-node-id="0jmXklIB00bjziMwh3txnw">连接检测中…</span><div id="headerOps" data-page-node-id="12QgBAdyCgDyK69u72Oaog">
   <button class="btn ghost" id="addProj" data-page-node-id="dkzpv2d1QYsoUudjJHiG33">+ 添加项目</button>
   <button class="btn" id="addTask" data-page-node-id="o3q2cklz1FVsZTKrC7M5fM">+ 添加事项</button>
   <button class="btn ghost" id="btnSettings" title="模型角色 / 密钥 / 转写引擎 在线配置">⚙ 设置</button>
@@ -655,7 +655,7 @@ tr.task-flash td{background:#eaf2ff!important}
   <div id="pendList"></div>
 </div>
 
-<!-- 2026-11-09 老黄：「看不到后台到底有多少任务正在执行中，是 Codex 还是 DSH」。
+<!-- 2026-11-09 需求方：「看不到后台到底有多少任务正在执行中，是 Codex 还是 DSH」。
      只回答一件事：还有哪些活没干完、谁在干、有没有卡住。不堆技术细节。 -->
 <div id="runningPanel" class="hide">
   <h2 class="section-title">⚙️ 后台执行中 <span class="pend-badge" id="runningCount">0</span>
@@ -668,7 +668,7 @@ tr.task-flash td{background:#eaf2ff!important}
   <div id="runningEmpty" class="wb-empty hide"></div>
 </div>
 
-<!-- 2026-11-11 老黄：「加一个已完成情况，这样找资料就方便多了」。
+<!-- 2026-11-11 需求方：「加一个已完成情况，这样找资料就方便多了」。
      只从 /api/pending 已有的全量数据里筛终态卡，不改状态机、不改后端、不重启服务。 -->
 <div id="donePanel" class="hide">
   <h2 class="section-title">✅ 已完成 <span class="pend-badge" id="doneCount">0</span>
@@ -835,7 +835,7 @@ tr.task-flash td{background:#eaf2ff!important}
   </div>
 </div>
 
-<!-- 2026-11-25 老黄：不写单向「批阅意见」，开真终端跟干活的 agent 当面勾兑 -->
+<!-- 2026-11-25 需求方：不写单向「批阅意见」，开真终端跟干活的 agent 当面勾兑 -->
 <div class="overlay note-overlay" id="agentChatOverlay">
   <div class="modal note-modal chat-modal">
     <h2>🗣 跟作者聊（能改文件）</h2>
@@ -1361,7 +1361,7 @@ function renderTaskCard(t){
   const prog=String(t.progress||"").trim();
   const st=String(t.status||"").trim();
   // 「待设计/待处理」这类占位词、与状态同义的词、流水线自动登记语都不算进展，
-  // 卡片上已有状态标签，再显示一遍就是重复（老黄 2026-11-12 11:1x 反馈）。
+  // 卡片上已有状态标签，再显示一遍就是重复（需求方 2026-11-12 11:1x 反馈）。
   const isStub=!prog||prog===st||/^待[\u4e00-\u9fa5]{1,3}$/.test(prog)||/^需求(已|待审)/.test(prog);
   const showProg=!isStub;
   const longText=String(t.note||"").length>40||(showProg&&prog.length>30);
@@ -1523,7 +1523,7 @@ function openOverlay(id){
   o.classList.add("show");
   const m=o.querySelector(".modal"); if(m&&m._dragReset) m._dragReset();
 }
-/* 21:51 老黄：所有弹窗（回答/批阅/项目/事项）可拖动，拖开就能看被挡住的数据 */
+/* 21:51 需求方：所有弹窗（回答/批阅/项目/事项）可拖动，拖开就能看被挡住的数据 */
 function makeModalDraggable(){
   document.querySelectorAll(".overlay .modal").forEach(m=>{
     if(m._dragInit) return; m._dragInit=true;
@@ -1570,16 +1570,16 @@ function makeModalDraggable(){
 }
 makeModalDraggable();
 
-// ---------- ⚙ 后台设置：按流程步骤分组（2026-11-13 老黄核实修正版） ----------
+// ---------- ⚙ 后台设置：按流程步骤分组（2026-11-13 需求方核实修正版） ----------
 // 真实流程：录音转写 → ①出纪要(writer) → ②需求分析(analyst) → ③派活执行(写手重写派活项
-//           + Codex/DSH 外部执行器干活，不走模型) → ④产出自检(reviewer) → ⑤老黄批阅
+//           + Codex/DSH 外部执行器干活，不走模型) → ④产出自检(reviewer) → ⑤需求方批阅
 //           → 批阅中追问核实(verifier)
 const SET_STEPS = [
   {num:"①", name:"出纪要", role:"writer", desc:"素材进门 → 写手出纪要+派活条目，供分流卡逐条拍板"},
   {num:"②", name:"需求分析", role:"analyst", desc:"需求稿细化；也是追问时的默认答问角色"},
   {num:"③", name:"派活执行", role:null, desc:"写手负责重写派活项（与①共用配置）；干活由 Codex / DSH 外部执行器完成，不走模型"},
   {num:"④", name:"产出自检", role:"reviewer", desc:"执行完成后评审员自动质检，不达标打回重做"},
-  {num:"⑤", name:"批阅核实", role:"verifier", desc:"老黄批阅中遇问题追问，核实员核实细节，页面显示「谁在答」"}
+  {num:"⑤", name:"批阅核实", role:"verifier", desc:"需求方批阅中遇问题追问，核实员核实细节，页面显示「谁在答」"}
 ];
 // 每个平台用哪把 key、哪个端点（key_field 与 model_router.py 的 PLATFORMS 一一对应）
 const SET_PLAT_KEY = {
@@ -1982,7 +1982,7 @@ const TAB_KEY="wb_active_tab", SEEN_KEY="wb_seen_tabs", RAW_KEY="wb_raw_open";
 let activeTab=localStorage.getItem(TAB_KEY)||"";
 let askRoundFilter="", seenTabs={}, _lastPendingJSON="";
 try{ seenTabs=JSON.parse(localStorage.getItem(SEEN_KEY)||"{}")||{}; }catch(e){ seenTabs={}; }
-/* 17:37 老黄第 4 条：「展开逐条原文全文」没一会儿自己关了。
+/* 17:37 需求方第 4 条：「展开逐条原文全文」没一会儿自己关了。
    根因是每 10 秒轮询无脑重建整个列表 innerHTML，展开态/查找词全被冲掉。
    这里把展开状态持久化，并在每次重绘后恢复面板内容（不重新请求全文）。 */
 let _rawOpen=new Set();
@@ -2098,7 +2098,7 @@ function pendLegacyCard(it){
 }
 
 /* 2026-11-11 C2：「今天」首页。只读现有数据，不改状态、不新增接口。
-   老黄 20 条未完成里一条都没截止日期，所以「未设截止」也要列出来提醒补，
+   需求方 20 条未完成里一条都没截止日期，所以「未设截止」也要列出来提醒补，
    不然今日聚焦永远空着。 */
 function renderToday(){
   const box=document.getElementById("todayBody"); if(!box) return;
@@ -2143,7 +2143,7 @@ function renderToday(){
     </div></div>`;
 }
 
-/* 2026-11-19 老黄选「卡片可点，跳到事项管理定位」：
+/* 2026-11-19 需求方选「卡片可点，跳到事项管理定位」：
    从「今天」点一条 → 清掉所有筛选与折叠（否则目标可能被藏住），切到事项管理，滚动到那条并高亮。 */
 function gotoTask(id){
   const t=(state.tasks||[]).find(x=>x.id===id);
@@ -2181,7 +2181,7 @@ function renderPending(){
     const el=document.getElementById("tab"+k.charAt(0).toUpperCase()+k.slice(1)+"Count");
     if(!el) return;
     el.textContent=counts[k];
-    // 2026-11-08 老黄：去掉流转横幅，改在角标总条数后标 +N（新增条数）
+    // 2026-11-08 需求方：去掉流转横幅，改在角标总条数后标 +N（新增条数）
     const items=k==="tasks"?(state.tasks||[]).filter(t=>CLOSED.indexOf(t.status)<0):(buckets[k]||[]);
     const freshN=items.filter(isFresh).length;
     const showPlus=freshN>0 && k!==activeTab && !recentSeen(k);
@@ -2230,7 +2230,7 @@ function renderPending(){
   restoreAskDrafts();
 }
 
-/* ========== 执行中页卡（2026-11-09 老黄：后台到底有多少任务在跑，是 Codex 还是 DSH） ==========
+/* ========== 执行中页卡（2026-11-09 需求方：后台到底有多少任务在跑，是 Codex 还是 DSH） ==========
    只讲人话：几个活、谁在干、在干嘛、跑了多久、有没有卡住。
    进程号/产出目录这类工程师才用的信息，默认折叠。 */
 async function loadRunning(){
@@ -2310,7 +2310,7 @@ function renderRunning(){
   }
 }
 
-/* ========== 已完成页卡（2026-11-11 老黄：处理完的需求要能回头找资料） ==========
+/* ========== 已完成页卡（2026-11-11 需求方：处理完的需求要能回头找资料） ==========
    数据源：/api/pending 原本就返回全量卡片（含终态），旧逻辑只取 status=pending。
    这里只做展示：不改状态、不写台账、不新增后端接口，刷新页面即可生效。
    产出全文复用现有 /api/req_output + /preview.html（Excel 走 /api/req_sheet）。 */
@@ -2319,7 +2319,7 @@ const DONE_TAGS={
   archived:{label:"📦 直接归档",cls:"archived"},
   rejected:{label:"✕ 已撤回",cls:"rejected"}
 };
-/* 2026-11-11 老黄：已完成页再加两个筛选维度——按类型（会议纪要 / 需求处理 / …）
+/* 2026-11-11 需求方：已完成页再加两个筛选维度——按类型（会议纪要 / 需求处理 / …）
    和按项目（需求流水线 / 企业AI工作台 / …）。类型从 route + 产出特征推出来，
    项目取需求稿里的 project 字段；都不改后端，纯前端归类。 */
 const DONE_TYPES={
@@ -2367,7 +2367,7 @@ function doneHay(it){
 }
 function doneCard(it){
   // 2026-11-11 纪要分流进已完成：不能跟「整份归档」混成同一个标签，
-  // 否则老黄看不出这份是「出过纪要、分流完了」还是「原样归档」。
+  // 否则需求方看不出这份是「出过纪要、分流完了」还是「原样归档」。
   const tag=it.dispatch_counts
     ? {label:"🗂 已分流归档",cls:"archived"}
     : (DONE_TAGS[it.status]||{label:String(it.status||"已处理"),cls:"archived"});
@@ -2412,7 +2412,7 @@ function renderDone(){
     rejected:all.filter(x=>x.status==="rejected").length};
   if(cnt) cnt.textContent=all.length;
   if(badge) badge.textContent=all.length;
-  // 2026-11-11 老黄：红框圈的那三个统计块，他当成筛选点了，结果没反应——
+  // 2026-11-11 需求方：红框圈的那三个统计块，他当成筛选点了，结果没反应——
   // 因为原来只是 span。现在这一行本身就是筛选条（含「全部」），下面那组重复的按钮清空。
   const defs=[["all","全部"],["approved","✅ 批阅通过"],["archived","📦 直接归档"],["rejected","✕ 已撤回"]];
   if(sum) sum.innerHTML=`<span class="done-sum-txt">一共 <b>${all.length}</b> 条已处理完的需求</span>`
@@ -2480,7 +2480,7 @@ async function loadDoneOutputs(id){
     box.dataset.loaded="1";
   }catch(e){ box.innerHTML='<div class="done-note">产出加载失败：'+esc(String(e.message||e))+'</div>'; }
 }
-/* 2026-11-11 老黄：已完成卡的标题要能再次修改（当时起名随手，事后找资料认不出）。
+/* 2026-11-11 需求方：已完成卡的标题要能再次修改（当时起名随手，事后找资料认不出）。
    只改显示名：不动 status / review / 产出，也不重跑分析。 */
 function editDoneTitle(id){
   const it=allPendingItems.find(x=>x.id===id);
@@ -2488,7 +2488,7 @@ function editDoneTitle(id){
   const cur=String(doneTitle(it));
   openNote({title:"改标题",
     hint:"只改显示名，不动状态、不重跑、不删产出。改成「日期 + 主题 + 谁说的」这类更好找。",
-    value:cur,placeholder:"例如：11-07 制造业 Agent 规划（超哥）",
+    value:cur,placeholder:"例如：11-07 制造业 Agent 规划（负责人）",
     okText:"保存标题"},val=>{
     const t=String(val||"").replace(/[\r\n]+/g," ").trim();
     if(!t||t===cur) return;
@@ -2529,7 +2529,7 @@ if(_doneTypeEl) _doneTypeEl.addEventListener("change",e=>{ doneType=e.target.val
 const _doneProjEl=document.getElementById("doneProjSel");
 if(_doneProjEl) _doneProjEl.addEventListener("change",e=>{ doneProj=e.target.value||""; renderDone(); });
 
-/* 追问队列：按第 1 轮 / 第 2 轮…分组，另给一组筛选 chips（老黄 17:17 追加） */
+/* 追问队列：按第 1 轮 / 第 2 轮…分组，另给一组筛选 chips（需求方 17:17 追加） */
 function renderRoundBar(items,rounds){
   const groups={};
   items.forEach(it=>{ const r=roundOf(it); (groups[r]=groups[r]||[]).push(it); });
@@ -2568,7 +2568,7 @@ function pendSections(req){
   return out;
 }
 
-// 17:00 老黄截图：第二轮追问显示 [object Object]。模型偶尔把问题返回成对象，
+// 17:00 需求方截图：第二轮追问显示 [object Object]。模型偶尔把问题返回成对象，
 // 展示层再兜一次底（数据层已在 demand_agent/material_brief 里归一化）。
 function qText(q){
   if(typeof q==="string") return q;
@@ -2580,7 +2580,7 @@ function qText(q){
   return q==null?"":String(q);
 }
 
-/* 18:26 老黄：追问卡左右结构，回答框内联在左栏。
+/* 18:26 需求方：追问卡左右结构，回答框内联在左栏。
    轮询重绘会换掉 DOM → 输入按「卡id#轮次」存草稿，重绘后恢复，不丢没提交的字。 */
 const askDrafts={};
 function askDk(id,rnd){ return String(id)+"#"+String(rnd||1); }
@@ -2644,7 +2644,7 @@ function pendIntakeCard(it){
 }
 
 /* 2026-11-11 纪要分流卡：纪要已经出好，这里只做一件事——
-   老黄看着纪要，逐条给去向。不再让他「先猜整份要干什么」。 */
+   需求方看着纪要，逐条给去向。不再让他「先猜整份要干什么」。 */
 function pendDispatchCard(it){
   const d=it.dispatch||{}, items=Array.isArray(d.items)?d.items:[];
   const who=Array.isArray(d.assignee_options)?d.assignee_options:[["","未指定"]];
@@ -2746,7 +2746,7 @@ function pendReqCard(it){
     if(b.span) meta.push(String(b.span));
     if(b.speakers) meta.push(String(b.speakers)+" 位说话人");
     const rndMax=parseInt(it.round_max||3,10)||3;
-    // 17:37 老黄第 1 条：只给分部分、几个小点的概要，不把原文整段铺出来
+    // 17:37 需求方第 1 条：只给分部分、几个小点的概要，不把原文整段铺出来
     let outlineHtml;
     if(outline.length){
       outlineHtml=outline.map(part=>`<div class="pend-outline-part">
@@ -2764,7 +2764,7 @@ function pendReqCard(it){
     const lastTip=overLimit
       ?'<span class="wb-last-round">历史已超 3 轮上限 · 本轮回答后直接出稿，不再追问</span>'
       :(rnd>=rndMax?'<span class="wb-last-round">最后一轮 · 下一轮直接出需求稿</span>':"");
-    // 18:26 老黄：左右结构 —— 右边＝我从原件里读到的内容，左边＝问题在上、回答框在下，一屏搞定一张卡
+    // 18:26 需求方：左右结构 —— 右边＝我从原件里读到的内容，左边＝问题在上、回答框在下，一屏搞定一张卡
     const briefHtml=`<div class="pend-brief">
       <div class="pend-brief-top"><span class="pend-brief-tag">📄 我从原件里读到了什么</span>
         <span class="pend-brief-meta">${esc(meta.join(" · "))}</span></div>
@@ -2838,7 +2838,7 @@ function pendReqCard(it){
     }).join(""):`<div class="pend-sec"><div class="pend-sec-v">${esc(d.requirement||"")}</div></div>`)+"</div>";
     if(qs.length) body+=`<div class="pend-q">❓ 待确认：${qs.map(esc).join("；")}</div>`;
   }
-  // 2026-11-09 老黄：既不想归档也不想重做，只想先核实文章细节 → 第三个中间动作
+  // 2026-11-09 需求方：既不想归档也不想重做，只想先核实文章细节 → 第三个中间动作
   let verifyHtml="";
   if(approval){
     const vl=(it.verify_log||[]).filter(x=>x&&x.q);
@@ -2851,7 +2851,7 @@ function pendReqCard(it){
       verifyHtml=`<div class="pend-verify"><div class="pend-verify-h">🔍 原文核实记录（${vl.length} 条）· 卡还在待阅队列，问清楚再拍板</div>${rows}</div>`;
     }
   }
-  // 2026-11-10 老黄：一个需求多份产物时，逐份看状态，别整单一个结论
+  // 2026-11-10 需求方：一个需求多份产物时，逐份看状态，别整单一个结论
   const arv=(it.artifact_review||[]).filter(x=>x&&x.name);
   const nFail=arv.filter(x=>!x.pass).length, nPass=arv.length-nFail;
   const ops=approval
@@ -2954,10 +2954,10 @@ async function pendSubmitDispatch(id,picks,btn){
   }
 }
 
-/* 2026-11-09 老黄：核实细节 ≠ 归档 / 重做。
+/* 2026-11-09 需求方：核实细节 ≠ 归档 / 重做。
    只发问题给 AI，答复记回卡上，卡的状态一个字都不改。
    15:36 追加：答案必须当场弹出来给他看——以前只静默写进长卡片 + 一条 9 秒提示，
-   老黄反馈「只有问 AI 的部分，并没有回答内容的返回」。 */
+   需求方反馈「只有问 AI 的部分，并没有回答内容的返回」。 */
 async function pendVerify(id,question,btn){
   const old=btn?btn.textContent:"";
   if(btn){ btn.disabled=true; btn.textContent="核实中…（约十几秒）"; }
@@ -3010,14 +3010,14 @@ document.getElementById("vfAskAgain").onclick=()=>{
   if(b) b.click();
 };
 
-/* 2026-11-18 老黄：点「看纪要全文」直接弹窗，不再往卡片底下塞一大坨。
+/* 2026-11-18 需求方：点「看纪要全文」直接弹窗，不再往卡片底下塞一大坨。
    正文用 mdRender 渲染成 HTML，弹窗内独立滚动；点遮罩 / 关闭 / Esc 都能收。 */
 let _minutesId="", _minutesFile="", _minutesText="";
 function openMinutes(id,label){
   const ov=document.getElementById("minutesOverlay"),
         body=document.getElementById("mBody");
   _minutesId=id||""; _minutesFile=""; _minutesText="";
-  // 2026-11-21 老黄：左右并排常显，不再切换；每次打开给纠错栏备一行空规则
+  // 2026-11-21 需求方：左右并排常显，不再切换；每次打开给纠错栏备一行空规则
   body.classList.remove("hide");
   document.getElementById("mcPanel").classList.remove("hide");
   document.getElementById("mcResult").classList.add("hide");
@@ -3034,7 +3034,7 @@ function openMinutes(id,label){
       const f=(j.files||[])[0];
       if(!j.ok||!f){ body.innerHTML='<p style="color:#a32d2d;">读不到纪要文件，请到产出目录查看。</p>'; return; }
       _minutesFile=f.name||"纪要.md"; _minutesText=f.content||"";
-      /* 老黄 11-18：正文 H1 必须跟卡片标题一致。历史上改标题那次同步代码还没上线，
+      /* 需求方 11-18：正文 H1 必须跟卡片标题一致。历史上改标题那次同步代码还没上线，
          存量纪要会残留旧名字。这里按当前卡片标题兜底改第一行，显示和 .md 下载都对齐。 */
       if(label && _minutesText){
         _minutesText=_minutesText.replace(/^#\s+[^\r\n]*/, "# "+label);
@@ -3076,7 +3076,7 @@ function downloadMinutesPdf(btn){
 document.getElementById("mDownloadMd").onclick=downloadMinutesMd;
 document.getElementById("mDownloadPdf").onclick=e=>downloadMinutesPdf(e.currentTarget);
 
-/* 2026-11-21 老黄：纪要「✎ 纠错替换」——登记错词→正确写法，预览命中后一次同步三处。
+/* 2026-11-21 需求方：纪要「✎ 纠错替换」——登记错词→正确写法，预览命中后一次同步三处。
    同步范围：会议纪要 md / 逐字转写稿 _原始素材.md / 这条需求的 Q1..Qn 卡片文本。
    执行走后端备份，改错用「↩ 退回上次」还原（只还原本条卡，不动别的卡状态）。 */
 let _mcTargets={minutes:true,transcript:true,cards:true};
@@ -3179,7 +3179,7 @@ function mcUndo(){
 }
 document.getElementById("mcUndo").onclick=mcUndo;
 
-/* 回答追问后的流转提示（老黄 17:14：回答完立刻冒出一张待审卡会有点懵）。
+/* 回答追问后的流转提示（需求方 17:14：回答完立刻冒出一张待审卡会有点懵）。
    不自动跳页卡；用一条常驻横幅把「已收到 → 正在整理 → 已生成在哪一页」讲清楚。 */
 const FLOW_KEY="wb_ask_flows";
 const ROUTE_NAME={extract:"提取成待办需求",minutes:"只要一份会议纪要",summary:"一份内容总结",
@@ -3292,7 +3292,7 @@ document.addEventListener("click",e=>{
 let noteOnOk=null, noteRouteShown=false, noteRequireRoute=false;
 let notePrevRoute="", noteRequireAnswer=false, noteAtts=[];
 const ATT_EXTS=["png","jpg","jpeg","gif","bmp","webp","pdf","txt","md","csv","json","docx","doc","xlsx","xls"];
-/* 17:37 老黄第 5 条：第 2/3 轮要能翻上一轮问了什么、自己怎么答的、上次选了什么 */
+/* 17:37 需求方第 5 条：第 2/3 轮要能翻上一轮问了什么、自己怎么答的、上次选了什么 */
 function noteHistoryHtml(hist){
   const rows=(hist||[]).filter(h=>h&&h.answer);
   if(!rows.length) return "";
@@ -3308,7 +3308,7 @@ function noteHistoryHtml(hist){
       </div>`;
     }).join("");
 }
-/* 17:37 老黄第 7 条：回答框支持贴图 / 选文件，随回答一起提交入库 */
+/* 17:37 需求方第 7 条：回答框支持贴图 / 选文件，随回答一起提交入库 */
 function renderNoteAtts(){
   const list=document.getElementById("noteAttList"); if(!list) return;
   list.innerHTML=noteAtts.map((a,i)=>`<span class="note-att-chip">${/^image\//.test(a.type||"")?"🖼":"📎"} ${esc(a.name)}<button type="button" data-att-del="${i}" title="移除">×</button></span>`).join("");
@@ -3386,7 +3386,7 @@ function closeNote(){
   const ch=document.getElementById("noteRouteChange"); if(ch) ch.classList.add("hide");
   renderNoteAtts();
 }
-/* 2026-11-25 老黄：跟干活的 agent 当面聊 —— 开真终端 + 收新产出回待阅 */
+/* 2026-11-25 需求方：跟干活的 agent 当面聊 —— 开真终端 + 收新产出回待阅 */
 let _chatAgent="codex", _chatInfo=null;
 function chatSay(text,kind){
   const el=document.getElementById("chatMsg");
@@ -3506,7 +3506,7 @@ document.addEventListener("keydown",e=>{
   if(e.key==="Enter"&&(e.ctrlKey||e.metaKey)) document.getElementById("noteOk").click();
 });
 
-/* 18:26 老黄：内联回答框（追问卡左栏）——草稿 / 附件 / 类型变更 / 提交，Ctrl+Enter 也可提交 */
+/* 18:26 需求方：内联回答框（追问卡左栏）——草稿 / 附件 / 类型变更 / 提交，Ctrl+Enter 也可提交 */
 document.addEventListener("click",e=>{
   const c=e.target.closest?e.target:null; if(!c) return;
   const ht=c.closest(".pend-answer-hist-btn");
@@ -3598,14 +3598,14 @@ document.addEventListener("change",e=>{
 });
 
 document.addEventListener("click",e=>{
-  // 17:37 老黄第 2 条：一条录音生成就立刻改标题，加深记忆 → 卡片上给个就地编辑入口
+  // 17:37 需求方第 2 条：一条录音生成就立刻改标题，加深记忆 → 卡片上给个就地编辑入口
   const te=e.target.closest("#pendList .pend-title-edit");
   if(te){
     const tc=te.closest(".pend-card"); if(!tc) return;
     const tid=tc.dataset.id, ti=pendingItems.find(x=>x.id===tid)||{};
     openNote({title:"改个标题，一眼认出是哪份素材",
       hint:"来源原件："+(ti.source_file||"")+"\n\n录音刚生成时立刻改成「日期 + 主题 + 谁说的」，以后翻队列不用回听也认得出来。只改标题，不动状态、不重跑分析；纪要正文第一行标题会同步改。",
-      value:ti.title||"",placeholder:"例如：11-04 人力资源系统五个维度需求（超哥）",
+      value:ti.title||"",placeholder:"例如：11-04 人力资源系统五个维度需求（负责人）",
       okText:"保存标题"},newTitle=>{
       if(!newTitle||newTitle===(ti.title||"")) return;
       fetch("/api/req_title",{method:"POST",headers:{"Content-Type":"application/json"},
@@ -3642,7 +3642,7 @@ document.addEventListener("click",e=>{
   if(chipBtn){ askRoundFilter=chipBtn.dataset.round||""; renderPending(); return; }
   if(e.target.closest("#pendRefresh")){ loadPending(true); return; }
   if(e.target.closest("#runningRefresh")){ loadRunning(); return; }
-  // 2026-11-08 老黄：0 产出的批阅卡一键 workbuddy 补出稿（按钮在产出区，不在 pend-ops 里）
+  // 2026-11-08 需求方：0 产出的批阅卡一键 workbuddy 补出稿（按钮在产出区，不在 pend-ops 里）
   const regen=e.target.closest('#pendList [data-act="regen"]');
   if(regen){
     const rt=regen.textContent;
@@ -3654,7 +3654,7 @@ document.addEventListener("click",e=>{
       }).catch(err=>{ alert("补出稿失败："+err.message); regen.disabled=false; regen.textContent=rt; });
     return;
   }
-  // 2026-11-18 老黄：分流卡的「批量三按钮/看纪要全文」在 .disp-bar，不在 .pend-ops。
+  // 2026-11-18 需求方：分流卡的「批量三按钮/看纪要全文」在 .disp-bar，不在 .pend-ops。
   // 旧选择器只认 .pend-ops button，点这四个按钮直接 return，界面毫无反应。
   const btn=e.target.closest("#pendList .pend-ops button, #pendList .disp-bar button"); if(!btn) return;
   const card=btn.closest(".pend-card"); if(!card) return;
@@ -3690,7 +3690,7 @@ document.addEventListener("click",e=>{
       return;
     }
     if(act==="disp_view"){
-      // 2026-11-18 老黄：弹窗标题跟卡片标题走，改完标题一眼能对上
+      // 2026-11-18 需求方：弹窗标题跟卡片标题走，改完标题一眼能对上
       openMinutes(id,card.dataset.title||"纪要全文");
       return;
     }
@@ -3819,7 +3819,7 @@ document.addEventListener("click",e=>{
     // 下拉末项「＋ 新建项目…」：先建项目主数据，再回填 id，同名直接选中不重复建
     if(psel && psel.value==="__new__"){
       openNote({title:"新建项目",hint:"项目名称必填；已存在同名项目会直接选中，不会重复建。",
-        placeholder:"例如：尔康资金申报",okText:"创建并选中"},name=>{
+        placeholder:"例如：公司项目申报",okText:"创建并选中"},name=>{
         const nm=(name||"").trim();
         if(!nm){ showPendMsg("没填项目名，本次按「未归属」继续。"); askNote(""); return; }
         fetch("/api/project_new",{method:"POST",headers:{"Content-Type":"application/json"},
@@ -3839,7 +3839,7 @@ document.addEventListener("click",e=>{
   }
 });
 
-/* ---- 产出 .md 渲染（2026-11-07 18:09 老黄：待阅产出一堆竖线没渲染成表格） ----
+/* ---- 产出 .md 渲染（2026-11-07 18:09 需求方：待阅产出一堆竖线没渲染成表格） ----
    纯前端小渲染器：标题/加粗/斜体/行内代码/删除线/链接/表格/列表/引用/代码块。
    先转义再拼 HTML，杜绝产出内容里的标签注入；表格 table-layout:fixed 强制换行不横向滚动。 */
 function mdEsc(s){return String(s==null?"":s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");}
@@ -3903,14 +3903,14 @@ function mdRender(src){
 }
 
 /* 待阅卡产出清单（纯函数，2026-11-18 从 loadReqOutputs 拆出，便于 node 实测）
-   2026-11-09 老黄「我是产品经理，产出物更多是文档，不是代码」→ 按 read/ref/tech 分档；
-   2026-11-18 老黄「我实际上只需要看这个文档就行了」→ 主文档独占绿框并给大字按钮，
+   2026-11-09 需求方「我是产品经理，产出物更多是文档，不是代码」→ 按 read/ref/tech 分档；
+   2026-11-18 需求方「我实际上只需要看这个文档就行了」→ 主文档独占绿框并给大字按钮，
    导读只是派生摘要、降为一行小链接，其余文档整体折叠：一屏看完，不用自己在十几份里找。*/
 function buildOutHtml(j, it0, rid){
   const g=j.guide||{};
   const all=j.files||[];
   const rd=all.filter(f=>f.bucket==="read"), rf=all.filter(f=>f.bucket==="ref"), tc=all.filter(f=>f.bucket==="tech");
-  // 2026-11-10 老黄：逐份状态（哪几份过了、哪几份没过），来自自检的产物级判定
+  // 2026-11-10 需求方：逐份状态（哪几份过了、哪几份没过），来自自检的产物级判定
   const revMap={};
   ((it0&&it0.artifact_review)||[]).forEach(x=>{if(x&&x.name) revMap[x.name]=x;});
   const arAll=((it0&&it0.artifact_review)||[]).filter(x=>x&&x.name);
@@ -3923,7 +3923,7 @@ function buildOutHtml(j, it0, rid){
       +`border:1px solid ${ok?"#bfe3c8":"#f2c4c4"}">${ok?"✅ 已通过":"❌ 待修正"}</span>`;
   };
   const link=(f,label)=>{
-    // 2026-11-10 老黄：Excel 交付物也走网页版预览（不开 Excel 直接看表）
+    // 2026-11-10 需求方：Excel 交付物也走网页版预览（不开 Excel 直接看表）
     const href=f.sheet
       ? `/api/req_sheet?id=${encodeURIComponent(rid)}&file=${encodeURIComponent(f.name)}`
       : `/preview.html?id=${encodeURIComponent(rid)}&file=${encodeURIComponent(f.name)}`;
@@ -3978,7 +3978,7 @@ function loadReqOutputs(){
     fetch("/api/req_output?id="+encodeURIComponent(card.dataset.id))
       .then(r=>r.json()).then(j=>{
         if(!j.ok||!(j.files||[]).length){
-          // 2026-11-08 老黄：待阅卡必须有真产出——空了给一键补救，不干巴巴一句「无产出文件」
+          // 2026-11-08 需求方：待阅卡必须有真产出——空了给一键补救，不干巴巴一句「无产出文件」
           box.innerHTML='<div class="pend-nofile" style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;min-width:0;">'
             +'<span style="color:#a32d2d;font-size:12.5px;">⚠️ 这张卡没有产出文件。</span>'
             +`<button class="btn sm" data-act="regen" data-id="${esc(card.dataset.id)}">🔁 用 workbuddy 补出稿</button>`

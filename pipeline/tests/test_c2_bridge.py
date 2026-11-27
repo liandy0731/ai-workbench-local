@@ -5,6 +5,7 @@
 一律用临时目录，绝不碰生产 data.json、pending_review.json 和执行产出目录。
 """
 import io
+from identity import R  # 身份文案脱敏层
 import json
 import os
 import shutil
@@ -76,25 +77,25 @@ RECORDING = """[00:10] 说话人0：先同步一下上周的情况，数据都�
 [12:40] 说话人0：另外质检那块的口径按 10 月版，不用改。
 [18:05] 说话人1：这个方案要落地，安排人跟进一下。
 """
-CHAT = """2026-11-10 09:12 超哥：昨天聊的那个事我看了，先同步给你。
-2026-11-10 09:14 老黄：收到。
-2026-11-10 09:20 超哥：内容汇总一下就行，精髓提炼也带上。
-2026-11-10 10:02 超哥：另外做一个需求，把 GEO 的问题库补起来，月底前交付。
-"""
+CHAT = R("""2026-11-10 09:12 [[leader]]：昨天聊的那个事我看了，先同步给你。
+2026-11-10 09:14 [[owner]]：收到。
+2026-11-10 09:20 [[leader]]：内容汇总一下就行，精髓提炼也带上。
+2026-11-10 10:02 [[leader]]：另外做一个需求，把 GEO 的问题库补起来，月底前交付。
+""")
 
 print("=== 1. 进门分流：判定提前、AI 只给建议 ===")
 ok(ir.source_kind("会议.m4a") == "recording", "录音识别为 recording")
-ok(ir.source_kind("超哥_聊天记录.txt") == "chat", "微信聊天识别为 chat")
+ok(ir.source_kind(R("[[leader]]_聊天记录.txt")) == "chat", "微信聊天识别为 chat")
 ok(ir.source_kind("批复.pdf") == "doc", "普通文档识别为 doc")
 ok(ir.default_doc_kind("会议.m4a") == "minutes", "录音默认出会议纪要")
-ok(ir.default_doc_kind("超哥_聊天记录.txt") == "chat_digest", "聊天默认出内容汇总与精髓提炼")
+ok(ir.default_doc_kind(R("[[leader]]_聊天记录.txt")) == "chat_digest", "聊天默认出内容汇总与精髓提炼")
 sug_r = ir.suggest_intake("会议.m4a", RECORDING)
-# 2026-11-11 老黄改口径：先出纪要再分流，判定建立在纪要上而不是转写原文上
+# 2026-11-11 需求方改口径：先出纪要再分流，判定建立在纪要上而不是转写原文上
 ok(sug_r["route"] == "digest", "录音默认建议「先出纪要再分流」")
 ok(sug_r["route_label"].startswith("先出纪要"), "建议文案说清是先出纪要")
 ok(len(sug_r["segments"]) >= 1, "录音按时间戳切出可勾选片段")
 ok(any(x["suggest"] == "extract" for x in sug_r["segments"]), "含行动词的片段建议转需求")
-sug_c = ir.suggest_intake("超哥_聊天记录.txt", CHAT)
+sug_c = ir.suggest_intake(R("[[leader]]_聊天记录.txt"), CHAT)
 ok(sug_c["doc_kind"] == "chat_digest", "聊天建议的形态是 chat_digest")
 ok(sug_c["route"] == "digest", "聊天默认也是先出纪要（汇总+精髓）再分流")
 ok(ir.suggest_intake("会议.m4a", "[00:10] 说话人0：同步一下情况。")["route"] == "digest",
@@ -192,7 +193,7 @@ ok(s5["intake_pending"] is False, "一句话派活不进出门卡")
 ok(s5["id"] in started, "一句话派活直接拉起分析 worker")
 ok((s5.get("intake_decision") or {}).get("auto"), "短路决策留痕（auto 标记）")
 
-print("=== 2b. 先出纪要 → 逐条分流（2026-11-11 老黄新顺序）===")
+print(R("=== 2b. 先出纪要 → 逐条分流（2026-11-11 [[owner]]新顺序）==="))
 # 分流会往 data.json 落事项，本节的副作用不外溢到后面的用例
 _DATA_SNAP = json.load(open(DATA, encoding="utf-8"))
 DIGEST_MD = """# 11月11日 讨论
@@ -267,7 +268,7 @@ except ValueError:
     again2 = True
 ok(again2, "同一份纪要不能重复分流")
 
-print("=== 2b-2. 按事拆：重拆归并 + 名下待办自动落事项（2026-11-11 老黄）===")
+print(R("=== 2b-2. 按事拆：重拆归并 + 名下待办自动落事项（2026-11-11 [[owner]]）==="))
 DIGEST_A = """# 讨论
 
 ## 结论
@@ -289,7 +290,7 @@ def _llm_mix(system, user, timeout=120, model=None):
 da._llm = _llm_mix
 s6 = da.new_session("11月11日 建设方案.m4a", RECORDING, project_id="pr1")
 r6 = da.apply_intake(s6["id"], {"route": "digest", "doc_kind": "minutes"})
-ok(len(r6.get("digest_items") or []) == 3, "重拆前是旧式碎条（复现老黄看到的毛病）")
+ok(len(r6.get("digest_items") or []) == 3, R("重拆前是旧式碎条（复现[[owner]]看到的毛病）"))
 r6b = da.rebuild_dispatch_items(s6["id"])
 it6 = r6b.get("digest_items") or []
 ok(len(it6) == 3 and it6[0].get("context") and len(it6[0].get("todos") or []) == 2,
@@ -345,9 +346,9 @@ da._llm = lambda system, user, timeout=120, model=None: "# 整理稿\n\n- 结论
 json.dump(_DATA_SNAP, open(DATA, "w", encoding="utf-8"), ensure_ascii=False)
 
 print("=== 3. 项目主轴：data.json 是唯一主数据 ===")
-pid, pname, created = pb.create("尔康资金申报")
-ok(created and pname == "尔康资金申报", "新建项目")
-pid2, pname2, created2 = pb.create("尔康资金申报")
+pid, pname, created = pb.create("公司项目申报")
+ok(created and pname == "公司项目申报", "新建项目")
+pid2, pname2, created2 = pb.create("公司项目申报")
 ok(not created2 and pid2 == pid, "同名项目直接选中，不重复建")
 ok(pb.resolve("GEO") == ("pr1", "GEO") and pb.resolve("pr1") == ("pr1", "GEO"),
    "id / 名字都能解析")
@@ -533,7 +534,7 @@ ok("overflow-x:hidden" in h and "overflow-wrap:anywhere" in h,
 _new_css = h[h.find("/* 2026-11-11 C2 打通"):h.find("</style>")]
 ok("#000" not in _new_css and "#111" not in _new_css
    and "color:#fff" not in _new_css,
-   "新增卡片样式不用黑底深色块（老黄 2026-11-11 明确要求）")
+   R("新增卡片样式不用黑底深色块（[[owner]] 2026-11-11 明确要求）"))
 for needle, label in [
     ("def auto_digest", "流水线有自动出纪要入口（进门免判定）"),
     ("def apply_intake", "流水线保留确认/重试出纪要入口"),
@@ -673,7 +674,7 @@ ok(_r3.returncode == 0 and "GROUP_DRAG_OK" in (_r3.stdout or ""),
    "项目组拖拽排序 node 实测通过（手柄渲染 / 前后移动 / 移到末尾 / 自拖与非法 id 防护）"
    + (("｜" + (_r3.stderr or "").strip()) if _r3.returncode else ""))
 
-print("=== 11. 待阅卡「我只需要看这一份」（2026-11-18 老黄：导读别抢正文位）===")
+print(R("=== 11. 待阅卡「我只需要看这一份」（2026-11-18 [[owner]]：导读别抢正文位）==="))
 # 后端口径：导读/总表是派生件，必读必须是交付目录里的正文档
 import importlib.util as _iu  # noqa: E402
 _wbfile = r"D:\WorkBuddy\个人工作台\workbench\serve.py"

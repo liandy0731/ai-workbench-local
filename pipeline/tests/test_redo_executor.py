@@ -1,10 +1,11 @@
 # -*- coding: utf-8 -*-
-"""批阅意见点名执行器：说「用 Codex 重做」就必须真的换 Codex（2026-11-09 老黄）。
+"""批阅意见点名执行器：说「用 Codex 重做」就必须真的换 Codex（2026-11-09 需求方）。
 
 隔离临时目录，不碰真实 pending_review.json / 需求会话 / 飞书群 / 执行器 CLI。
 用法：python test_redo_executor.py
 """
 import io
+from identity import R  # 身份文案脱敏层
 import json
 import os
 import shutil
@@ -57,7 +58,7 @@ def make_session(rid, executor="dsh", **extra):
          "material_gap": "", "output_dir": None, "answer_count": 1,
          "last_answer_route": "minutes", "last_answer_round": 1,
          "draft": {"背景": "录音里提到要做一份汇报", "要做的事": "按原文整理",
-                   "交付物": "一页纪要", "验收标准": "老黄点头"},
+                   "交付物": "一页纪要", "验收标准": R("[[owner]]点头")},
          "history": [], "self_review_round": 0, "executor": executor}
     s.update(extra)
     da._save(s)

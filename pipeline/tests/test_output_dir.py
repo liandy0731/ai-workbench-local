@@ -1,11 +1,12 @@
 # -*- coding: utf-8 -*-
-"""产出目录命名回归单测（2026-11-08 老黄：纯 REQ 编号看不出内容，翻目录全靠猜）。
+"""产出目录命名回归单测（2026-11-08 需求方：纯 REQ 编号看不出内容，翻目录全靠猜）。
 
 覆盖：① 标题洗成合法目录名 ② 命名＝时间_中文需求名 ③ 三级兜底不丢老产物
       ④ 迁移脚本幂等（已新命名的跳过） ⑤ 改名后工作台仍按 id 找得到产出
 隔离临时目录，不碰真实台账 / 执行产出。用法：python test_output_dir.py
 """
 import json
+from identity import R  # 身份文案脱敏层
 import os
 import shutil
 import sys
@@ -40,9 +41,9 @@ TMP = tempfile.mkdtemp(prefix="outdir_test_")
 da.OUTPUT_DIR = TMP          # 全部落到临时目录，不碰真实产出
 
 print("=== 1. safe_dir_name：非法字符 / 空白 / 超长 / 空标题 ===")
-ok(da.safe_dir_name("尔康AI工作台需求整理") == "尔康AI工作台需求整理", "正常中文名原样保留")
+ok(da.safe_dir_name(R("[[product]]需求整理")) == R("[[product]]需求整理"), "正常中文名原样保留")
 ok(da.safe_dir_name('a/b\\c:d*e?f"g<h>i|j') == "abcdefghij", "非法字符全部剔除")
-ok(da.safe_dir_name("尔康 AI 工作台") == "尔康_AI_工作台", "空格压成下划线（路径不裂）")
+ok(da.safe_dir_name("公司 AI 工作台") == "公司_AI_工作台", "空格压成下划线（路径不裂）")
 ok(da.safe_dir_name("  会议纪要  ") == "会议纪要", "首尾空白不要")
 ok(da.safe_dir_name("") == "未命名需求", "空标题兜底")
 ok(da.safe_dir_name(None) == "未命名需求", "None 兜底")

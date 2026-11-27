@@ -1,10 +1,11 @@
 # -*- coding: utf-8 -*-
-"""素材速览 + 「处理类型由老黄判定」分流的回归单测（2026-11-07）。
+"""素材速览 + 「处理类型由需求方判定」分流的回归单测（2026-11-07）。
 
 隔离目录跑，不碰真实 pending_review.json / 需求会话 / 飞书群。
 用法：python test_material_brief.py
 """
 import json
+from identity import R  # 身份文案脱敏层
 import os
 import sys
 import tempfile
@@ -50,13 +51,13 @@ def items():
         return json.load(f).get("items", [])
 
 
-MEETING = """[00:10] 说话人0：那鼠标，先说一下这周的事。
+MEETING = R("""[00:10] 说话人0：那鼠标，先说一下这周的事。
 [01:58] 说话人2：获客系统先搞半自动的给他看算了吧，就是破局的那一套，他只有文件夹。
 [08:29] 说话人1：把人事的先搞了，那些不需要外部太多数据和知识库的东西先搞了。
 [10:57] 说话人0：星期三回来，我把这个需求给你排下去，第一阶段只是去沟通这个项目。
 [21:40] 说话人2：会议纪要要让 AI 先出初稿，人工再修正，别直接发出去。
 [28:47] 说话人0：视频号里别人拆解的 AI 内容，我用元宝把它解读出来存知识库。
-[39:43] 说话人1：下周三之前给超哥一份汇报，把结论和待办列清楚。"""
+[39:43] 说话人1：下周三之前给[[leader]]一份汇报，把结论和待办列清楚。""")
 
 PAPER = """中关村华戎军民融合装备新技术发展基金会
 中军装基函字[2026]26号
@@ -67,7 +68,7 @@ PAPER = """中关村华戎军民融合装备新技术发展基金会
 QS = [
     "获客系统具体要实现哪些功能？破局的那一套指什么？",
     "会议纪要是 AI 先出初稿还是人工直接写？",
-    "下周三之前要给超哥的汇报包含哪些内容？",
+    R("下周三之前要给[[leader]]的汇报包含哪些内容？"),
     "这个系统的 API 接口用哪套网关？数据库表结构怎么设计？",
 ]
 
@@ -100,7 +101,7 @@ ok(mb.detect_kind("x.md", "[文件] 合同.pdf\n[图片] 截图.pic") == "附件
 
 print("=== 2. 引句核对：编造的一律不认 ===")
 ok(mb.validate_quote("获客系统先搞半自动的给他看算了吧", MEETING), "真引句通过")
-ok(not mb.validate_quote("超哥明确要求本周五交付完整方案", MEETING), "编造引句被拦")
+ok(not mb.validate_quote(R("[[leader]]明确要求本周五交付完整方案"), MEETING), "编造引句被拦")
 ok(not mb.validate_quote("是", MEETING), "太短引句不算证据")
 
 print("=== 3. 原文直出要点：覆盖全时间轴、条条可核对 ===")
@@ -115,7 +116,7 @@ print("=== 4. 追问依据：找得到就给出处，找不到就明说 ===")
 e0 = mb.match_question(QS[0], lines)
 ok(e0["checked"] and "获客" in e0["quote"], "能定位到触发追问的原话")
 e3 = mb.match_question("请说明量子加密芯片的供应链合规口径", lines)
-ok(not e3["checked"], "原文里没有的追问标为未核对（老黄可判不合理）")
+ok(not e3["checked"], R("原文里没有的追问标为未核对（[[owner]]可判不合理）"))
 
 print("=== 5. build_brief 结构完整 ===")
 b = mb.build_brief(MEETING, "周例会.m4a", QS)
@@ -126,7 +127,7 @@ ok("会议纪要" in b["suggest_deliverable"], "参考交付物只是提示")
 
 print("=== 6. 模型归纳必须过原文校验 ===")
 fake = {"读到了什么": [
-    {"点": "超哥要求周五交付", "原文": "超哥明确说本周五必须交付全部方案"},
+    {"点": R("[[leader]]要求周五交付"), "原文": R("[[leader]]明确说本周五必须交付全部方案")},
     {"点": "要先搞半自动获客", "原文": "获客系统先搞半自动的给他看算了吧"}]}
 b2 = mb.build_brief(MEETING, "周例会.m4a", QS, fake)
 ok(len(b2["ai_points"]) == 1, "编造引句的归纳被丢弃")
@@ -169,7 +170,7 @@ ok("REQ-TEST-ARC" in rounds, "继续分析，不走直接归档")
 ok(out["status"] == "analyzing", "状态仍在分析，不落 done")
 ok(entry("REQ-TEST-ARC").get("status") == "answered", "追问卡正常销账")
 
-print("=== 11. 老黄判「提取需求 / 其它」→ 继续把拿不准的问清楚 ===")
+print(R("=== 11. [[owner]]判「提取需求 / 其它」→ 继续把拿不准的问清楚 ==="))
 s = make_session("REQ-TEST-EXT")
 da._sync_workbench(s, "req_ask")
 out = da.apply_answer("REQ-TEST-EXT", "1. 先按半自动做\n2. 纪要走 AI 初稿",
@@ -208,12 +209,12 @@ ok(r["ok"] and r["material"] == MEETING, "全文按需返回，不塞进台账")
 ok(r["brief"]["material_len"] == len(MEETING), "接口带速览")
 ok(all("material" not in x for x in items()), "台账里没有塞大段原文")
 
-print("=== 14. 第二轮追问 [object Object] 修复（老黄 17:00 截图） ===")
+print(R("=== 14. 第二轮追问 [object Object] 修复（[[owner]] 17:00 截图） ==="))
 OBJ_QS = [
     {"问题": "获客系统具体要实现哪些功能？破局的那一套指什么？",
      "依据原文": "获客系统先搞半自动的给他看算了吧"},
-    {"问题": "下周三之前要给超哥的汇报包含哪些内容？",
-     "依据原文": "下周三之前给超哥一份汇报，把结论和待办列清楚。"},
+    {"问题": R("下周三之前要给[[leader]]的汇报包含哪些内容？"),
+     "依据原文": R("下周三之前给[[leader]]一份汇报，把结论和待办列清楚。")},
 ]
 texts, evs = mb.normalize_questions(OBJ_QS)
 ok(all(isinstance(t, str) for t in texts) and texts[0].startswith("获客系统"),

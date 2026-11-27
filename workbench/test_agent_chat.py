@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""「跟干活的 agent 当面聊」回归测试（2026-11-25 老黄提）。
+"""「跟干活的 agent 当面聊」回归测试（2026-11-25 需求方提）。
 
 脚本式断言：顶层直接执行，打印「全部通过：N 项」。
 全程临时目录 + 打桩，不碰真实 pending_review.json、不开真终端、不改需求状态机。
 """
 import io
+from identity import R  # 身份文案脱敏层
 import json
 import os
 import shutil
@@ -140,7 +141,7 @@ ok('_write_chat_brief(rid, card, outdir)' in src, "开终端前调用落盘")
 ok("brief_chars" in src, "落盘结果写进 chat_log")
 
 real_rid = "REQ-20261124-231029"
-real_sess = os.path.join(r'D:/WorkBuddy/老黄专享/超哥需求/需求会话', real_rid + ".json")
+real_sess = os.path.join(R(r'D:/WorkBuddy/[[owner]]专享/[[leader]]需求/需求会话'), real_rid + ".json")
 brief_tmp = tempfile.mkdtemp(prefix="agentchat-brief-")
 try:
     if os.path.exists(real_sess):
@@ -149,8 +150,8 @@ try:
         ok(brief["ok"] and brief["file"] == "_聊前背景_自动生成.md", "真实档案落盘成功")
         body = io.open(brief["path"], encoding="utf-8").read()
         ok("## 一、任务口径" in body, "含重做同一份任务口径")
-        ok("## 二、老黄追问的回答" in body, "含追问回答")
-        ok("## 三、老黄的批阅意见" in body and "设立收费价格" in body, "含真实批阅意见")
+        ok(R("## 二、[[owner]]追问的回答") in body, "含追问回答")
+        ok(R("## 三、[[owner]]的批阅意见") in body and "设立收费价格" in body, "含真实批阅意见")
         ok("## 七、你现在该做什么" in body, "含给执行AI的行动指引")
         ok("_原始素材.md" in body, "指回逐条原文全文")
         ok(brief["errors"] == [], "真实档案落盘无异常")

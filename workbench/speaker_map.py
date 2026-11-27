@@ -3,7 +3,7 @@
 """发言人改名（一次性，不记录）。
 
 为什么每次都要问：
-  同一批人在不同录音里，编号经常互换 —— 这次「发言人1」是超哥，下次可能是老夏。
+  同一批人在不同录音里，编号经常互换 —— 这次「发言人1」是负责人，下次可能是老夏。
   一旦把映射存下来复用，就会把 A 说的话挂到 B 头上，而且错得毫无提示。
   所以这里刻意不落盘、不留历史：一次录音一次对应，确认完就丢。
 
@@ -11,17 +11,18 @@
   python speaker_map.py scan "会议.md"
       列出这份稿子里出现哪些发言人，供你去确认
 
-  python speaker_map.py apply "会议.md" --map "1=超哥,2=老黄,3=老夏"
+  python speaker_map.py apply "会议.md" --map "1=负责人,2=需求方,3=老夏"
       按本次对应替换（不写任何配置文件）
 
-  python speaker_map.py apply "会议.md" --map "1=超哥,3=老夏" --out "会议_已命名.md"
+  python speaker_map.py apply "会议.md" --map "1=负责人,3=老夏" --out "会议_已命名.md"
       输出到新文件，原文件不动
 
-  python speaker_map.py apply "会议.md" --map "1=超哥" --force
+  python speaker_map.py apply "会议.md" --map "1=负责人" --force
       允许部分未对上的保持「发言人N」原样写入（默认会报错要求补全）
 """
 
 import argparse
+from identity import R  # 身份文案脱敏层
 import os
 import re
 import shutil
@@ -54,7 +55,7 @@ def found_speakers(text):
 
 
 def parse_map(pairs):
-    """把 ['1=超哥', '3=老夏'] 转成 {'发言人1': '超哥', '发言人3': '老夏'}"""
+    """把 ['1=负责人', '3=老夏'] 转成 {'发言人1': '负责人', '发言人3': '老夏'}"""
     mapping = {}
     for item in pairs or []:
         for chunk in str(item).replace("，", ",").split(","):
@@ -90,7 +91,7 @@ def cmd_apply(args):
     text = read_text(args.file)
     mapping = parse_map(args.map)
     if not mapping:
-        sys.exit("必须用 --map 指定本次对应关系，例如 --map \"1=超哥,2=老黄\"")
+        sys.exit(R("必须用 --map 指定本次对应关系，例如 --map \"1=[[leader]],2=[[owner]]\""))
 
     spk = found_speakers(text)
     missing = [s for s in spk if s not in mapping]
@@ -119,7 +120,7 @@ def main():
 
     s2 = sub.add_parser("apply", help="按本次确认的对应关系替换姓名")
     s2.add_argument("file")
-    s2.add_argument("--map", nargs="+", default=[], help='如 "1=超哥,3=老夏"')
+    s2.add_argument("--map", nargs="+", default=[], help=R('如 "1=[[leader]],3=老夏"'))
     s2.add_argument("--out", default="")
     s2.add_argument("--force", action="store_true")
     s2.set_defaults(func=cmd_apply)

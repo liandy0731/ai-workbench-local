@@ -3,17 +3,17 @@
 """需求流水线 · 心跳脚本
 
 扫描两个入口，发现新文件就：
-  1. 读取内容，结合 context.md 上下文调模型做需求分析（超哥到底要老黄干啥）
+  1. 读取内容，结合 context.md 上下文调模型做需求分析（负责人到底要需求方干啥）
   2. 分析报告写入 分析版\\
   3. 识别出明确需求时推工作台待审队列
   4. 需求摘要追加进 context.md（越用越懂上下文）
   5. 原始文件移入 inbox\\已处理\\（助理通道移入 <项目>\\_原始\\_已归档\\）
 
 三个入口（2026-11-18 加飞书 Claw 语音缓存）：
-  A. 本地 inbox\\ —— 老黄手动丢文件、手机 OB「待入库」同步进来的
+  A. 本地 inbox\\ —— 需求方手动丢文件、手机 OB「待入库」同步进来的
   B. 助理通道 D:\\WorkBuddy\\Claw\\inbox\\<项目>\\_原始\\ —— 只认这一层；C. 飞书 Claw 语音缓存（Temp\feishu-media）—— 手机语音先落这里，2026-11-18 起自动接进录音投递
 
-方案A·定死分工（2026-11-01 老黄确认）：
+方案A·定死分工（2026-11-01 需求方确认）：
   Claw 只负责把原始素材落进 _原始\\，分析权归 watcher 独占。
   Claw 的分析产出（00_入口/02_拆解/05_分析/06_评估/排期图等）留在项目根目录，
   不进 _原始\\，watcher 也永远不扫，杜绝「分析成果被当成新需求再分析一遍」。
@@ -23,6 +23,7 @@
 """
 
 import json
+from identity import R  # 身份文案脱敏层
 import os
 import random
 import re
@@ -51,13 +52,13 @@ WORKBENCH = r"D:\WorkBuddy\个人工作台\workbench"
 ADD_TASK = os.path.join(WORKBENCH, "add_task.py")
 PUSH_PENDING = os.path.join(WORKBENCH, "push_pending.py")
 
-# Obsidian 镜像目录（老黄要求：原始素材 + 分析报告 + 台账全部进 OB）
+# Obsidian 镜像目录（需求方要求：原始素材 + 分析报告 + 台账全部进 OB）
 # 注意：OB 是单向镜像，在 OB 里手改不会回写本地，改内容请改本地那份
-OB_ROOT = r"D:\BaiduSyncdisk\ObsidianVaults\MyVault\项目\企业AI落地\超哥需求"
+OB_ROOT = R(r"D:\BaiduSyncdisk\ObsidianVaults\MyVault\项目\企业AI落地\[[leader]]需求")
 OB_RAW = os.path.join(OB_ROOT, "原始素材")
 OB_REPORT = os.path.join(OB_ROOT, "分析报告")
 OB_LEDGER = os.path.join(OB_ROOT, "台账.md")
-# 录音转写原文专存（2026-11-05 老黄要求：所有录音转文本后的原文都在 OB 单独存一份）
+# 录音转写原文专存（2026-11-05 需求方要求：所有录音转文本后的原文都在 OB 单独存一份）
 OB_TRANSCRIPT = os.path.join(OB_ROOT, "录音转写")
 # 手机端通道：手机 Obsidian 写到这里 → 百度同步回本机 → watcher 自动搬进 inbox
 OB_WAIT = os.path.join(OB_ROOT, "待入库")
@@ -69,7 +70,7 @@ EXTRA_INBOXES = [r"D:\WorkBuddy\Claw\inbox"]
 # 手机/录音笔传上来的录音直接丢这里，心跳自动搬进 inbox 走转写分析
 RECORDER_INBOX = os.path.join(BASE, "录音投递")
 
-# 飞书 Claw 语音缓存通道（2026-11-18 老黄：「手机录音经飞书 claw 发，是试过最顺的方式」）。
+# 飞书 Claw 语音缓存通道（2026-11-18 需求方：「手机录音经飞书 claw 发，是试过最顺的方式」）。
 # 病根：飞书侧把语音下到这个 Temp 目录就停了，watcher 四个入口都扫不到。
 # 11-11 / 11-13 / 11-16 每次都是 AI 会话手动 cp 才进的流水线，今天没人 cp 就卡了 3 小时。
 # 现在由心跳自己接管：只收「启用后新增」的音频，首次运行把现存文件记为已看过，不翻旧账。
@@ -77,10 +78,10 @@ FEISHU_MEDIA_DIR = r"C:\Users\10011\AppData\Local\Temp\feishu-media"
 FEISHU_MEDIA_LEDGER = os.path.join(BASE, "飞书缓存_已接管.json")
 FEISHU_MEDIA_MAX_AGE_HOURS = 24  # 超过一天没被接管的不碰（避免把飞书陈年缓存翻出来重投）
 
-# ===== 方案A·定死分工（2026-11-01 老黄确认）=====
+# ===== 方案A·定死分工（2026-11-01 需求方确认）=====
 # Claw 只负责把「原始素材」落进 <项目>\_原始\，分析权归 watcher 独占。
 # 项目其他目录（00_知识库入口、02_需求分析、06_需求评估、政策文件、附件、往来记录）
-# 一律不扫——助理的分析产出不会再被当成「超哥的新需求」二次分析。
+# 一律不扫——助理的分析产出不会再被当成「负责人的新需求」二次分析。
 # 入库后的原始素材搬到 _原始\_已归档\（不删除，可回捞）。
 RAW_DIRNAME = "_原始"
 RAW_ARCHIVED = "_已归档"
@@ -88,7 +89,7 @@ RAW_ARCHIVED = "_已归档"
 # 已处理内容指纹库：按内容 md5 去重，助理重组目录/重复导出都不会二次登记
 STATE = os.path.join(BASE, "processed_hashes.json")
 
-# 模型配置：只从同目录 config.json 读。老黄 2026-11-10 14:2x 明确
+# 模型配置：只从同目录 config.json 读。需求方 2026-11-10 14:2x 明确
 # 「DeepSeek 的 key 我重新写一个，不要用电竞化酒店改造的 key」，
 # 所以这里原有的跨项目备用 key 回退已彻底删除。
 # 实际大模型调用现在全部走 model_router（四角色路由）；本函数只给分析报告
@@ -104,12 +105,12 @@ def load_model_config():
             cfg = json.load(f)
         if cfg.get("api_key"):
             return (cfg.get("api_url") or "", cfg["api_key"],
-                    cfg.get("model") or "", "config.json（老黄自配）")
+                    cfg.get("model") or "", R("config.json（[[owner]]自配）"))
     except Exception as e:
         log(f"读取 {_API_CFG} 失败：{e}")
     return "", "", "未配置", "config.json 读取失败或缺少 api_key"
 
-CHECK_INTERVAL = 300  # 心跳间隔（秒），老黄定的 5 分钟，可改小
+CHECK_INTERVAL = 300  # 心跳间隔（秒），需求方定的 5 分钟，可改小
 SUPPORTED_EXT = (
     ".txt", ".md", ".docx", ".doc", ".pdf", ".log",
     ".jpg", ".jpeg", ".png", ".webp", ".bmp", ".tif", ".tiff",
@@ -302,7 +303,7 @@ def read_text(path):
 
 
 def load_bailian_key():
-    """从 config.json 读百炼 key（每轮重读，老黄填完保存即生效）"""
+    """从 config.json 读百炼 key（每轮重读，需求方填完保存即生效）"""
     try:
         with open(_API_CFG, encoding="utf-8") as f:
             return (json.load(f).get("bailian_api_key") or "").strip()
@@ -635,7 +636,7 @@ def _volc_result_to_text(data):
 
 
 def _lexicon_text(text, name):
-    """2026-11-24 老黄：新转写回填后按确认过的词表纠一遍，再进纪要。
+    """2026-11-24 需求方：新转写回填后按确认过的词表纠一遍，再进纪要。
 
     缓存原稿保持不动（可追溯），只把纠后文本交给下游；停用规则即可退回。
     词表模块缺失/报错不吞件，按原稿继续。
@@ -722,7 +723,7 @@ def transcribe_audio(path):
 
 
 def _move_manual(path, reason):
-    """转写不了不能静默吞件：移入 inbox/_待人工，等老黄处理"""
+    """转写不了不能静默吞件：移入 inbox/_待人工，等需求方处理"""
     manual = os.path.join(INBOX, "_待人工")
     os.makedirs(manual, exist_ok=True)
     dst = os.path.join(manual, os.path.basename(path))
@@ -736,20 +737,20 @@ def _move_manual(path, reason):
     log(f"移入 _待人工（{reason}）：{os.path.basename(path)}")
 
 
-SYSTEM_PROMPT = """你是老黄的需求分析助手。老黄是尔康制药旗下「尔康AI工作台」的产品经理，他的老大是超哥（Gavin，中文名孙超）。老黄把超哥发来的消息、聊天记录、录音转写文本放进 inbox，你要判断：这条信息到底是不是要老黄干活、要干啥。
-注意：录音转写文本里的「说话人1/说话人2」是声纹自动分离的编号，不代表真实身份，你要结合称呼、语气和内容判断哪个是超哥、哪个是老黄，再判断哪些事是派给老黄的。
+SYSTEM_PROMPT = R("""你是[[owner]]的需求分析助手。[[owner]]是[[company]]旗下「[[product]]」的产品经理，他的老大是[[leader]]（[[leader_en]]，中文名[[leader_full]]）。[[owner]]把[[leader]]发来的消息、聊天记录、录音转写文本放进 inbox，你要判断：这条信息到底是不是要[[owner]]干活、要干啥。
+注意：录音转写文本里的「说话人1/说话人2」是声纹自动分离的编号，不代表真实身份，你要结合称呼、语气和内容判断哪个是[[leader]]、哪个是[[owner]]，再判断哪些事是派给[[owner]]的。
 
 工作台背景：
-- 尔康AI工作台分两条线：高校线（面向C端）、企业线（私有化部署）
+- [[product]]分两条线：高校线（面向C端）、企业线（私有化部署）
 - 工作台现有项目（实时列表见用户消息，登记时 project 必须从里面选）：
 
 分析要求：
 1. 用大白话，站在产品经理视角判断需求本身，不堆术语
 2. 关联上下文：这条信息和之前哪些需求/项目有关，要明确指出
-3. 模糊的地方必须列出「需要跟超哥确认的问题」
-4. **核心判断标准（老黄明确）**：超哥的所有活儿都是老黄的活儿——老黄就是给超哥做落地的。所以只要内容涉及超哥要推进/负责的事，一律 register=true，不要因为「超哥没直接点名老黄」就跳过。
-5. 若超哥尚未明确派工、需要老黄主动跟进或等分工，title 前缀加「待确认・」，iu 用 重要不紧急；已明确要老黄交付的，title 不加前缀，按紧急程度填 iu。
-6. 纯通知、纯闲聊、与超哥工作无关的内容，register=false。
+3. 模糊的地方必须列出「需要跟[[leader]]确认的问题」
+4. **核心判断标准（[[owner]]明确）**：[[leader]]的所有活儿都是[[owner]]的活儿——[[owner]]就是给[[leader]]做落地的。所以只要内容涉及[[leader]]要推进/负责的事，一律 register=true，不要因为「[[leader]]没直接点名[[owner]]」就跳过。
+5. 若[[leader]]尚未明确派工、需要[[owner]]主动跟进或等分工，title 前缀加「待确认・」，iu 用 重要不紧急；已明确要[[owner]]交付的，title 不加前缀，按紧急程度填 iu。
+6. 纯通知、纯闲聊、与[[leader]]工作无关的内容，register=false。
 7. 只输出 JSON，不要输出任何其他文字
 
 JSON 字段：
@@ -758,11 +759,11 @@ JSON 字段：
  "project": "所属项目名，从现有项目里选，实在不属于就填 无项目",
  "iu": "重要且紧急/重要不紧急/紧急不重要/不重要不紧急",
  "due": "YYYY-MM-DD 或 null",
- "requirement": "超哥到底要老黄干啥（大白话）",
+ "requirement": "[[leader]]到底要[[owner]]干啥（大白话）",
  "background": "上下文关联说明",
- "questions": ["需要跟超哥确认的问题"],
+ "questions": ["需要跟[[leader]]确认的问题"],
  "deliverable": "预期交付物：方案/demo/报告/其他",
- "register": true/false}"""
+ "register": true/false}""")
 
 
 def load_projects():
@@ -810,7 +811,7 @@ def write_analysis(j, src_name, registered, err=""):
         f"**分析时间**：{ts}　**来源**：{src_name}　"
         f"**模型**：{model_router.model_name('analyst') or '未配置'}",
         "",
-        "## 超哥要老黄干啥",
+        R("## [[leader]]要[[owner]]干啥"),
         j.get("requirement", "（未识别出明确需求）"),
         "",
         "## 上下文关联",
@@ -819,7 +820,7 @@ def write_analysis(j, src_name, registered, err=""):
         "## 预期交付物",
         j.get("deliverable", "（未明确）"),
         "",
-        "## 需要跟超哥确认的问题",
+        R("## 需要跟[[leader]]确认的问题"),
     ]
     # 兜底：模型偶尔把问题返回成 {"问题":…} 对象，别把 dict 串写进分析版
     qs = [(q if isinstance(q, str) else
@@ -865,7 +866,7 @@ def push_lex_confirm(src_name, candidates):
     """转写命中候选词表规则 → 推一张确认卡到工作台追问队列（不阻塞转写链路）。
 
     卡片 kind=lex_confirm，与 REQ- 需求卡分开；status=pending，
-    老黄点「启用」由工作台 /api/lex_confirm 落 active 并回写留档。
+    需求方点「启用」由工作台 /api/lex_confirm 落 active 并回写留档。
     """
     pending = os.path.join(WORKBENCH, "pending_review.json")
     if not os.path.exists(pending) or not candidates:
@@ -999,7 +1000,7 @@ def feishu_push_file(filepath):
 
 
 def notify(title, msg):
-    """双通道通知：桌面右下角弹窗 + 飞书群推送（2026-11-06 老黄要求）"""
+    """双通道通知：桌面右下角弹窗 + 飞书群推送（2026-11-06 需求方要求）"""
     feishu_push(f"{title}｜{msg}")
     ps = (
         "Add-Type -AssemblyName System.Windows.Forms;"
@@ -1068,7 +1069,7 @@ def mirror_to_ob(content, src_name, report_path, j, registered):
 
 
 def _builtin_gate(path):
-    """内置转写门（2026-11-24 老黄拍板改造）：心跳扫到录音就当场进入转写闭环，
+    """内置转写门（2026-11-24 需求方拍板改造）：心跳扫到录音就当场进入转写闭环，
     不再排队傻等自动化。内置缓存命中仍优先用缓存；没命中就走 API 转写（豆包/火山）。
     40 分钟 timeout 配置保持原样不动，只作为历史字段保留，心跳不再等它。
     """
@@ -1102,7 +1103,7 @@ def process(path):
     if is_audio:
         _builtin_gate(path)  # 缓存命中优先；没命中就当场走下面的 API 转写，不再等
     log(f"发现新入库：{name}")
-    # 收到素材即时反馈（2026-11-05 老黄要求：收件要有回音）
+    # 收到素材即时反馈（2026-11-05 需求方要求：收件要有回音）
     if is_audio:
         feishu_push(f"已收到录音素材：{name}，正在转写（约1-3分钟）→ 之后进入需求分析")
     else:
@@ -1117,7 +1118,7 @@ def process(path):
             builtin_asr.mark_settled(path)
         except Exception:
             pass
-        # ===== 录音重发分流（2026-11-07 老黄要求）=====
+        # ===== 录音重发分流（2026-11-07 需求方要求）=====
         # 老的 processed_hashes 是「处理过就一律跳过」，会把没评审过的录音也吞掉。
         # 这里先按「有没有评审过」判定：评审过的跳过，没评审过的照常加进来。
         try:
@@ -1174,7 +1175,7 @@ def process(path):
                 log(f"转写稿留档已存在，跳过：{tp}")
         except OSError as e:
             log(f"转写稿留档失败：{e}")
-        # OB 专存：录音转写原文单独存一份（老黄 2026-11-05 要求）
+        # OB 专存：录音转写原文单独存一份（需求方 2026-11-05 要求）
         try:
             os.makedirs(OB_TRANSCRIPT, exist_ok=True)
             ob_tp = os.path.join(OB_TRANSCRIPT, f"{os.path.splitext(name)[0]}.md")
@@ -1401,8 +1402,8 @@ def pull_from_extra():
                                  "", key).strip("_") or "未命名"
                     groups.setdefault(key, []).append(os.path.join(root, name))
 
-            # ===== 同一批素材自动归拢（2026-11-07，老黄需求）=====
-            # 老黄一次发来的「聊天记录 + 批复截图」会因文件名不同被拆成多条需求，
+            # ===== 同一批素材自动归拢（2026-11-07，需求方需求）=====
+            # 需求方一次发来的「聊天记录 + 批复截图」会因文件名不同被拆成多条需求，
             # 写纪要的那条拿不到批复正文。有可核对证据才合并：共享主题词 /
             # 正文直接引用 / 主文档+附件搭配且落盘相邻。只靠「时间接近」不合并。
             merged_keys = set()
@@ -1485,7 +1486,7 @@ def pull_from_extra():
                     archive_raw(paths)  # 同名已入过库，源文件归档，靠内容指纹兜底
                     continue
                 # 2026-11-07 修：原逻辑「同组只要有 md/txt 就跳过所有 pdf/doc」，
-                # 会把聊天记录里提到的批复 PDF 正文直接丢掉——老黄质疑的正是这个。
+                # 会把聊天记录里提到的批复 PDF 正文直接丢掉——需求方质疑的正是这个。
                 # 现在只有「这份 PDF 自己带着 _OCR全文/_整理版」才跳过；聊天记录不算它的文字版。
                 def _own_text_ver(pdf_path):
                     stem = os.path.splitext(os.path.basename(pdf_path))[0]
@@ -1634,10 +1635,10 @@ def pull_from_recorder():
             log(f"录音投递搬运失败 {name}：{e}")
 
 
-ANSWER_DIR = r"D:\WorkBuddy\Claw\需求答复"  # claw 落老黄的回答/评审/批阅指令
+ANSWER_DIR = r"D:\WorkBuddy\Claw\需求答复"  # claw 落需求方的回答/评审/批阅指令
 
 def pull_answers():
-    """需求答复通道：claw 落盘老黄的指令，第一行格式「REQ编号|动作|内容」。
+    """需求答复通道：claw 落盘需求方的指令，第一行格式「REQ编号|动作|内容」。
     动作：回答 / 评审通过 / 评审驳回 / 批阅可以 / 批阅意见 / 核实（2026-11-09 新增）"""
     if not os.path.isdir(ANSWER_DIR):
         return
@@ -1691,7 +1692,7 @@ def pull_answers():
             elif action == "批阅意见":
                 demand_agent.apply_feedback(req_id, body or arg)
             elif action in ("核实", "核实细节"):
-                # 2026-11-09 老黄：问清文章细节再决定，不归档也不重做
+                # 2026-11-09 需求方：问清文章细节再决定，不归档也不重做
                 src = "feishu" if name.startswith("feishu_") else "claw"
                 rec = demand_agent.verify_detail(req_id, body or arg, source=src)
                 feishu_push(
@@ -1733,10 +1734,10 @@ def retry_stuck_analyzing():
             continue
         if s.get("status") != "analyzing":
             continue
-        # 2026-11-12 进门免判定：intake_pending = 出纪要失败等老黄重试，不是「卡住」。
+        # 2026-11-12 进门免判定：intake_pending = 出纪要失败等需求方重试，不是「卡住」。
         if s.get("intake_pending"):
             continue
-        # dispatch_pending 分两种：纪要已出=等老黄分流（不是卡住，绝不能续跑
+        # dispatch_pending 分两种：纪要已出=等需求方分流（不是卡住，绝不能续跑
         # 需求分析绕过分流卡）；纪要没出=出稿 worker 可能死了，补拉一个。
         if s.get("dispatch_pending"):
             if s.get("digest_path"):

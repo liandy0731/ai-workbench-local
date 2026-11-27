@@ -1,10 +1,11 @@
 # -*- coding: utf-8 -*-
-"""批阅中「核实细节」回归测试（2026-11-09 老黄）。
+"""批阅中「核实细节」回归测试（2026-11-09 需求方）。
 
 覆盖：只问答不改状态、卡留在待阅队列、只依据交付文档、连续追问上下文、
 重做带上核实口径、三条通道入口都在位。全程临时目录 + mock 模型，不碰真实数据。
 """
 import io
+from identity import R  # 身份文案脱敏层
 import json
 import os
 import sys
@@ -222,7 +223,7 @@ try:
     da.verify_detail(RID, "那测算方法呢？")
     s = write_session()
     p = da.build_exec_prompt(s)
-    ok("老黄批阅时核实过的细节" in p, "重做 prompt 带核实小节")
+    ok(R("[[owner]]批阅时核实过的细节") in p, "重做 prompt 带核实小节")
     ok("文中 30% 这个数字出处在哪？" in p, "核实问题进了重做 prompt")
     ok("文档里写的是" in p, "核实答复进了重做 prompt")
     ok("DELIVERY_SHAPE" not in p, "prompt 不泄漏代码常量名")
@@ -239,7 +240,7 @@ try:
     ok("async function pendVerify(" in html and "/api/verify" in html, "前端提交函数在位")
     ok("核实记录" in html and "卡还在待阅队列" in html, "卡的核实记录区在位")
 
-    print("=== 6b. 答复必须当场弹出来（15:36 老黄：只有问，没有回答返回） ===")
+    print(R("=== 6b. 答复必须当场弹出来（15:36 [[owner]]：只有问，没有回答返回） ==="))
     ok('"files": rec.get("files")' in srv, "接口把依据文档一起回给页面")
     ok('id="verifyOverlay"' in html and 'id="vfA"' in html, "核实结果弹窗在位")
     ok("function openVerifyResult(" in html, "答复弹窗有专门的展示函数")

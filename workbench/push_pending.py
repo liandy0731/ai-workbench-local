@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""把 AI 分析草稿推进「待审队列」，等老黄在工作台 /review 页面处理。
+"""把 AI 分析草稿推进「待审队列」，等需求方在工作台 /review 页面处理。
 
 用法：
-  python push_pending.py --draft-file draft.json --source "超哥群聊_尔康资金申报.md"
+  python push_pending.py --draft-file draft.json --source "负责人群聊_公司项目申报.md"
   python push_pending.py --draft-file draft.json --source xxx.md --context ctx.json
 
 draft.json 结构（就是 watcher 现在 ask_llm 返回的那份 JSON）：

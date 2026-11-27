@@ -1,10 +1,10 @@
 # -*- coding: utf-8 -*-
-"""WorkBuddy 内置转写优先队列（方案2，2026-11-12 老黄拍板）。
+"""WorkBuddy 内置转写优先队列（方案2，2026-11-12 需求方拍板）。
 
 流程：新音频入队（_内置转写队列/<stem>.json）→ WorkBuddy 定时自动化用内置
 转写工具（AudioTranscribe）转写 → 回填 _转写缓存/<stem>.md、json 移 _done/。
 watcher 侧：入队后安静等待；排队超时（timeout_minutes）或出现 <stem>.fail
-立即走豆包/百炼 API 兜底，不吞件（老黄拍板：WorkBuddy 一定开着才收得到录音，
+立即走豆包/百炼 API 兜底，不吞件（需求方拍板：WorkBuddy 一定开着才收得到录音，
 但转写坏了不能堵住流水线）。
 
 自动化侧约定（automation prompt 同步这份约定，两边必须一致）：

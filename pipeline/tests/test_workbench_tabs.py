@@ -1,10 +1,11 @@
 # -*- coding: utf-8 -*-
-"""工作台四页卡 + 追问轮次 + 回答后流转提示（2026-11-07 17:14 老黄）。
+"""工作台四页卡 + 追问轮次 + 回答后流转提示（2026-11-07 17:14 需求方）。
 
 隔离临时目录，不碰真实 pending_review.json / 需求会话 / 飞书群。
 用法：python test_workbench_tabs.py
 """
 import json
+from identity import R  # 身份文案脱敏层
 import os
 import re
 import subprocess
@@ -55,7 +56,7 @@ def session(rid="REQ-20261107-TAB01", status="asking", **kw):
          "material": "[00:12] 说话人1：这里讨论一下纪要的口径。\n[03:40] 说话人2：下周三之前给。",
          "material_gap": "", "output_dir": None,
          "draft": {"背景": "录音里提到要做一份汇报", "要做的事": "按原文整理",
-                   "交付物": "一页纪要", "验收标准": "老黄点头"},
+                   "交付物": "一页纪要", "验收标准": R("[[owner]]点头")},
          "history": []}
     s.update(kw)
     return s
@@ -81,12 +82,12 @@ ok(len(serve.load_pending()["items"]) == 3, "serve 数据层三种卡全放行�
 ok(card("REQ-C")["output_files"] == ["产出.md", "附件.csv"], "待阅卡带产出文件清单")
 ok(card("REQ-A")["round"] == 1 and card("REQ-C")["req_status"] == "待批阅", "轮次与会话状态同步")
 
-print("=== 2. 回答追问生成的卡必须自证来路（老黄 17:14：不然会懵） ===")
+print(R("=== 2. 回答追问生成的卡必须自证来路（[[owner]] 17:14：不然会懵） ==="))
 s = answered(session("REQ-D", status="ready", round=2), "minutes")
 da._sync_workbench(s, "req_review")
 d = card("REQ-D")
 ok(d.get("from_ask") is True, "打了 from_ask 标记")
-ok(d.get("route_label") == "直接出会议纪要", "带上老黄判定的类型")
+ok(d.get("route_label") == "直接出会议纪要", R("带上[[owner]]判定的类型"))
 ok(d.get("answer_round") == 2 and d.get("answered_at") == "2026-11-07 17:15", "带上回答轮次与时间")
 ok("第 2 轮追问的回答" in d["transition_note"], "来路文案说清是第几轮回答生成的")
 ok("确认后才开工" in d["transition_note"], "明确不会自动开工")

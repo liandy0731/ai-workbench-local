@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""四角色模型路由（2026-11-10 老黄定，14:2x 再调整）
+"""四角色模型路由（2026-11-10 需求方定，14:2x 再调整）
 
 校验：四个角色各自对位哪家的哪个模型（评审员换 Kimi K3.1 Pro）、
 关思考参数按平台/型号差异下发、DeepSeek/Kimi 走自有 key 不走百炼、
@@ -11,6 +11,7 @@
 用法：python test_model_router.py [--live]
 """
 import io
+from identity import R  # 身份文案脱敏层
 import json
 import os
 import sys
@@ -96,7 +97,7 @@ ok(mr.resolve("reviewer", cfg=C)["temperature"] is False,
 ok(mr.resolve("analyst", cfg=C)["temperature"] is True,
    "DeepSeek 保留 temperature")
 
-print("=== 3. 老黄的两条硬要求：DeepSeek / Kimi 不走百炼 ===")
+print(R("=== 3. [[owner]]的两条硬要求：DeepSeek / Kimi 不走百炼 ==="))
 a = mr.resolve("analyst", cfg=C)
 r = mr.resolve("reviewer", cfg=C)
 w = mr.resolve("writer", cfg=C)
@@ -354,7 +355,7 @@ ok("自动回退百炼" in wsrc, "火山失败自动回退百炼，不吞件")
 ok("load_asr_provider()" in wsrc, "转写主路径由配置决定")
 
 print("=== 11. 配置结构（只读字段名，不打印值） ===")
-# 生产目录（超哥需求/）和仓库快照（ai-workbench-local/pipeline/tests/）都能找到模板
+# 生产目录（负责人需求/）和仓库快照（ai-workbench-local/pipeline/tests/）都能找到模板
 example = next(
     (p for p in (
         os.path.join(BASE, "..", "..", "ai-workbench-local", "pipeline",

@@ -1,11 +1,11 @@
 # -*- coding: utf-8 -*-
-"""同一批素材自动归拢规则（2026-11-07，老黄需求）
+"""同一批素材自动归拢规则（2026-11-07，需求方需求）
 
-背景：老黄一次发来的「聊天记录 + 批复截图 + PDF」会因为文件名不同被拆成
+背景：需求方一次发来的「聊天记录 + 批复截图 + PDF」会因为文件名不同被拆成
 多条独立需求，写纪要的那条拿不到批复正文，AI 只能瞎猜。
 本模块只做三件事：判定同批、把同批原文合并成一份、把后到的素材挂回已有需求。
 
-三条硬原则（老黄 2026-11-07 明确）：
+三条硬原则（需求方 2026-11-07 明确）：
   1. 不瞎猜：没有可核对的证据就不自动合并，只提示「疑似同批」让人决定。
   2. 不吞原文：合并后所有文件正文逐条全量保留，绝不只留标题/摘要。
   3. 不毁流程：已经开工/完工的需求，只把新素材归档，不打回状态、不偷偷重跑。
@@ -22,6 +22,7 @@
 会话挂靠额外接受「已有需求存在素材缺口 + L3」（后补原件场景）。
 """
 import os
+from identity import R  # 身份文案脱敏层
 import re
 import json
 import time
@@ -237,7 +238,7 @@ def group_batches(items, cfg=None):
         group.sort(key=lambda x: float(x.get("mtime", 0)))
         span = (float(group[-1].get("mtime", 0)) - float(group[0].get("mtime", 0))) / 60.0
         # 一批素材通常只有一份主文档（聊天记录/转写）。出现两份以上主文档
-        # 多半是老黄同时发了两件不相干的事，宁可拆开也不混成一条需求。
+        # 多半是需求方同时发了两件不相干的事，宁可拆开也不混成一条需求。
         n_main = sum(1 for x in group if kind_of(x.get("name", "")) == "main")
         if len(group) > max_files or span > float(cfg.get("max_span_minutes", 60)) or n_main >= 2:
             out.extend([[x] for x in group])   # 太散/太大/多主文档，宁可不合并
@@ -252,7 +253,7 @@ def pair_placeholders(items, cfg=None, context_text=""):
     context_text 是主需求已有原文（聊天记录里的 [文件]/[图片] 占位符在这里），
     合并时不重复输出，但必须参与对账，否则配对全落空、缺口销不掉。
     只按可核对的主题词配对；纯序号占位符（微信图片_2026..._1.pic）不硬配，
-    宁可留缺口也不能替老黄认定哪张图是哪个文件。
+    宁可留缺口也不能替需求方认定哪张图是哪个文件。
     返回 (pairs, unpaired_placeholders, unpaired_attachments)
       pairs: [{placeholder, item, block}]
     """
@@ -322,7 +323,7 @@ def build_merged_material(items, batch_id, reasons, cfg=None, context_text=""):
                       f"「{p['placeholder']}」按共享词「{p['block']}」配对；如不符请人工核对。\n")
         if name in {x.get("name", "") for x in unpaired_at}:
             marks += f"{READ_MARK}{name}\n"
-            marks += "【同批附件·对应关系未确认】正文已附上，但不替老黄认定它对应哪个占位符。\n"
+            marks += R("【同批附件·对应关系未确认】正文已附上，但不替[[owner]]认定它对应哪个占位符。\n")
         blocks.append(f"## 素材 {i}/{len(items)}｜{k}｜{name}\n\n{marks}\n"
                       + (it.get("text", "") or "").strip() + "\n")
     return "\n".join(head) + "\n---\n\n" + "\n\n---\n\n".join(blocks), {

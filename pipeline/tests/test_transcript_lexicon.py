@@ -184,7 +184,7 @@ def main():
     ]
     serve_path = next((p for p in serve_candidates if os.path.isfile(p)), "")
     s = open(serve_path, encoding="utf-8").read() if serve_path else ""
-    # 2026-11-24 老黄改口径：词表不在工作台设置页管理（文件层维护），
+    # 2026-11-24 需求方改口径：词表不在工作台设置页管理（文件层维护），
     # 只在转写命中候选时推确认卡，点确认才落 active。
     ok('/api/lexicon' not in s, "词表管理 UI 接口已下线")
     ok('/api/lex_confirm' in s and '/api/lex_dismiss' in s,

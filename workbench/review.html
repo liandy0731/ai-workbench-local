@@ -220,7 +220,7 @@ function card(item) {
   const req = el("textarea", { rows: "3" });
   req.value = d.requirement || "";
   req.disabled = item.status !== "pending";
-  c.appendChild(field("超哥要干啥", req));
+  c.appendChild(field("负责人要干啥", req));
 
   const qs = (d.questions || []).map(qText).filter(Boolean);
   if (qs.length) {
@@ -230,7 +230,7 @@ function card(item) {
     c.appendChild(ul);
   }
 
-  // 审核补充：回答待确认问题/备注，通过时随任务登记（2026-11-05 老黄要求）
+  // 审核补充：回答待确认问题/备注，通过时随任务登记（2026-11-05 需求方要求）
   const note = el("textarea", { rows: "2", placeholder: "审核补充：回答上面待确认的问题、或备注（可留空）" });
   note.disabled = item.status !== "pending";
   c.appendChild(field("审核补充", note));
@@ -272,7 +272,7 @@ function card(item) {
 }
 
 // ---- 追问卡（2026-11-07）：旧评审页只读展示，回答统一回工作台首页 ----
-// 17:00 老黄截图：模型偶尔把问题返回成对象，展示层兜底成纯文本
+// 17:00 需求方截图：模型偶尔把问题返回成对象，展示层兜底成纯文本
 function qText(q){
   if(typeof q==="string") return q;
   if(q&&typeof q==="object"){
@@ -322,7 +322,7 @@ function reqCard(item) {
           const dt = el("details");
           const sm = el("summary", null, f.name + (f.content === null ? "（二进制文件，见路径）" : ""));
           dt.appendChild(sm);
-          // 21:58 老黄：文档交付物审阅版统一 HTML 超链接（与工作台同款）
+          // 21:58 需求方：文档交付物审阅版统一 HTML 超链接（与工作台同款）
           if (f.preview) {
             const lnk = el("div", { style: "margin:3px 0 5px;" });
             const a = el("a", { href: "/preview.html?id=" + encodeURIComponent(item.id) + "&file=" + encodeURIComponent(f.name), target: "_blank", rel: "noopener", style: "font-size:12px;font-weight:700;color:#2f6fed;" }, "📖 打开 HTML 审阅版");

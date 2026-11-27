@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """同一批素材归拢 · 人工干预工具（2026-11-07）
 
-用法（在 D:\\WorkBuddy\\老黄专享\\超哥需求\\ 下执行）：
+用法（在 D:\\WorkBuddy\\需求方专享\\负责人需求\\ 下执行）：
   python 归拢.py scan                      看看哪些已有需求疑似同一批（只报告，不改任何东西）
   python 归拢.py preview A B C            预演合并，A 为主需求，B/C 并进去（不落盘）
   python 归拢.py merge A B C              真的合并（B/C 标 merged，素材全文并进 A）
@@ -11,6 +11,7 @@
 飞书群里也可以直接发：「合并 REQ-A REQ-B REQ-C」（第一个为主需求）。
 """
 import os
+from identity import R  # 身份文案脱敏层
 import sys
 import json
 
@@ -66,7 +67,7 @@ def cmd_merge(ids, rerun=False, dry=False):
         print("至少给两个 REQ 编号：第一个是主需求，其余并进去")
         return 2
     r = mb.merge_sessions(ids[0], ids[1:], rerun=rerun, dry_run=dry,
-                          why="老黄手动指定合并" if not dry else "预演")
+                          why=R("[[owner]]手动指定合并") if not dry else "预演")
     print(json.dumps(r, ensure_ascii=False, indent=2))
     return 0
 

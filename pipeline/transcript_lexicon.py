@@ -1,12 +1,12 @@
 # -*- coding: utf-8 -*-
 """转写词表：把「纪要纠错」沉淀成后处理规则，新转写回填后自动纠一遍。
 
-2026-11-24 老黄拍板第 2 步。模型权重不在本机，纠错记录无法回流训练，
+2026-11-24 需求方拍板第 2 步。模型权重不在本机，纠错记录无法回流训练，
 改为「词表 + 自动替换 + 留痕」闭环，效果接近且今天就能跑。
 
 数据流：
   _纠错备份/*/meta.json 的 pairs → collect_candidates() 抽候选（护栏分级）
-  → 老黄在设置面板逐条确认 → status=active
+  → 需求方在设置面板逐条确认 → status=active
   → watcher.transcribe_audio() 拿到文本后 apply_and_log() 替换再出纪要
   → 留痕 _转写词表_留痕.jsonl；缓存原稿不动，停用规则即可退回
 
@@ -20,6 +20,7 @@
 所有函数都支持 base= 参数注入目录，便于隔离测试。
 """
 import datetime
+from identity import R  # 身份文案脱敏层
 import json
 import os
 import re
@@ -178,7 +179,7 @@ def collect_candidates(base=None, scan_root=None):
                     if not hit.get("source"):
                         hit["source"] = rid
                         hit["source_time"] = mtime
-                    # 分类结论只补空，不覆盖老黄改过的判定
+                    # 分类结论只补空，不覆盖需求方改过的判定
                     if not hit.get("reason"):
                         hit["auto_ok"] = auto_ok
                         hit["reason"] = reason
@@ -232,7 +233,7 @@ def detect_candidates(text, base=None):
     返回 [{"id","from","to","count","auto_ok","reason","evidence"}]。
     active 规则由 apply() 直接替换，不在这里重复报；
     auto_ok=False 的（护栏拦下）也报出来，但确认必须走 confirm_force()。
-    evidence 是命中处前后各 20 字的原文片段，给老黄判断是不是同一个词。
+    evidence 是命中处前后各 20 字的原文片段，给需求方判断是不是同一个词。
     """
     if not text:
         return []
@@ -354,7 +355,7 @@ def confirm_force(rule_id, base=None):
             other["confirmed_at"] = ""
     r["status"] = "active"
     r["auto_ok"] = True
-    r["reason"] = "老黄人工确认（原判定：%s）" % r.get("reason", "")
+    r["reason"] = R("[[owner]]人工确认（原判定：%s）") % r.get("reason", "")
     r["confirmed_at"] = _now()
     save(d, base)
     return {"ok": True, "id": rule_id, "status": "active", "forced": True}
@@ -377,14 +378,14 @@ def add_rule(old, new, base=None, force=False):
     if not auto_ok and not force:
         return {"ok": False, "error": "护栏拦下：%s。确认要用请走强制确认。" % reason}
     r = _new_rule(old, new, "手动添加", _now(), 0, True if force else auto_ok,
-                  "老黄手动添加" if force else reason)
+                  R("[[owner]]手动添加") if force else reason)
     exist = next((x for x in d["rules"] if x["id"] == r["id"]), None)
     if exist:
         return {"ok": False, "error": "这条规则已存在", "id": r["id"]}
     if force:
         r["status"] = "active"
         r["confirmed_at"] = _now()
-        r["reason"] = "老黄手动强制添加（原判定：%s）" % reason
+        r["reason"] = R("[[owner]]手动强制添加（原判定：%s）") % reason
     d["rules"].append(r)
     save(d, base)
     return {"ok": True, "id": r["id"], "status": r["status"]}

@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 r"""飞书长连接守护（阶段2 双向通道的「进」方向）
 
-接收老黄在飞书群 @机器人 / 机器人单聊里发的消息，落进需求答复通道：
+接收需求方在飞书群 @机器人 / 机器人单聊里发的消息，落进需求答复通道：
   D:\WorkBuddy\Claw\需求答复\feishu_<时间戳>.md，第一行「REQ编号|动作|内容」
 
 解析规则（自然语言兼容）：
@@ -13,6 +13,7 @@ r"""飞书长连接守护（阶段2 双向通道的「进」方向）
 由 watcher.py 以守护线程拉起，随心跳共存亡；本文件也可单独运行调试。
 """
 import hashlib
+from identity import R  # 身份文案脱敏层
 import json
 import os
 import re
@@ -185,7 +186,7 @@ def _api():
 # watcher.pull_from_extra 下一轮会自动 read_text（PDF 抽正文 / 图片 OCR）并入库。
 CLAW_RAW_INBOX = r"D:\WorkBuddy\Claw\inbox\待归属\_原始"
 
-# 录音内容指纹台账（2026-11-24 老黄要求）：完全相同的录音不重复落盘、不进转写队列。
+# 录音内容指纹台账（2026-11-24 需求方要求）：完全相同的录音不重复落盘、不进转写队列。
 # 按内容 MD5 判定，与文件名无关；只对音频生效，PDF/图片仍按原逻辑处理。
 AUDIO_FP_LEDGER = os.path.join(BASE, "_飞书录音指纹.json")
 _fp_lock = threading.Lock()
@@ -339,7 +340,7 @@ def _classify(text):
             executor = ("workbuddy" if "workbuddy" in low
                         else "dsh" if "dsh" in low else "codex")
             # 「通过，让AI做，归 GEO」→ 项目名随指令带下来；没带就留空，
-            # 回工作台一键补，不阻塞流程（老黄 2026-11-11 要求）。
+            # 回工作台一键补，不阻塞流程（需求方 2026-11-11 要求）。
             try:
                 import project_bridge
                 proj = project_bridge.from_feishu(rest)
@@ -430,7 +431,7 @@ def _handle_text(text, open_id=None, sender_type="user", chat_type="p2p", chat_i
         try:
             import material_batch
             r = material_batch.merge_sessions(ids[0], ids[1:],
-                                              why="老黄在飞书群指定合并")
+                                              why=R("[[owner]]在飞书群指定合并"))
             ok = sum(1 for x in r["merged"] if x.get("ok"))
             _reply(f"已把 {ok} 条需求的原始素材归拢到 {ids[0]}（批次 {r['batch_id']}）。\n"
                    f"可核对配对 {r['report']['paired']} 处；"
@@ -481,7 +482,7 @@ def _on_event(data: P2ImMessageReceiveV1):
         sender_type = (data.event.sender.sender_type
                        if data.event.sender else "user")
         if msg.message_type != "text":
-            # 2026-11-07：以前文件/图片消息直接丢弃，老黄群里发 PDF 机器人当没看见。
+            # 2026-11-07：以前文件/图片消息直接丢弃，需求方群里发 PDF 机器人当没看见。
             # 现在直接下载到素材库 _原始，交给 watcher 自动解析入库。
             if sender_type != "user":
                 return

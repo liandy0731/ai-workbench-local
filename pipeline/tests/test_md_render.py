@@ -37,7 +37,7 @@ ok("function mdRender" in dash and "function mdInline" in dash, "dashboard 有 m
 ok("function mdRender" in rev, "review.html 同款渲染器")
 ok(".md-body table{" in dash and "table-layout:fixed" in dash, "md 表格样式 table-layout:fixed（不横向溢出）")
 ok("word-break:break-word" in dash.split(".md-body table{")[1][:200], "md 表格强制换行")
-# 21:58 老黄：文档交付物审阅版统一 HTML（preview.html 整页）+ 超链接，卡片不再平铺长文
+# 21:58 需求方：文档交付物审阅版统一 HTML（preview.html 整页）+ 超链接，卡片不再平铺长文
 ok("preview.html?id=" in dash and "out-prev" in dash and "打开 HTML 审阅版" in dash,
    "dashboard 文档产出给 HTML 审阅版超链接")
 ok("preview.html?id=" in rev and "打开 HTML 审阅版" in rev,

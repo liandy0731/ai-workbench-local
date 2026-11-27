@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
-"""录音重发去重（2026-11-07 老黄要求）
+"""录音重发去重（2026-11-07 需求方要求）
 
-背景：老黄要把本月的录音重新发一遍，希望——
+背景：需求方要把本月的录音重新发一遍，希望——
   · 已经让他评审过的 → 自动跳过，别再往工作台塞一遍
   · 没评审过的       → 照常加进来，按正常流程走
 
@@ -10,7 +10,7 @@
 
 判定证据（全部落台账，可追溯，不靠猜）：
   1. 需求会话 status：approved / executing / self_review / 待批阅 / done /
-     manual / rejected / merged = 老黄做过决定；analyzing / asking / ready = 还没定
+     manual / rejected / merged = 需求方做过决定；analyzing / asking / ready = 还没定
   2. 工作台 pending_review.json（含历史归档备份）的 status / review.action
   3. 会话 history 里的批阅意见、评审补充
 
@@ -21,6 +21,7 @@
   · 人工可用 录音重发.py mark 纠正，优先级高于自动判定
 """
 import os
+from identity import R  # 身份文案脱敏层
 import re
 import json
 import glob
@@ -41,12 +42,12 @@ CONFIG = os.path.join(BASE, "config.json")
 AUDIO_EXT = (".mp3", ".m4a", ".wav", ".amr", ".3gp", ".aac",
              ".flac", ".ogg", ".opus", ".wma", ".mp4", ".mov", ".webm")
 
-# 老黄做过决定 = 已评审（驳回也算评审过，他看过并否了）
+# 需求方做过决定 = 已评审（驳回也算评审过，他看过并否了）
 REVIEWED_STATUS = {"approved", "rejected", "executing", "self_review",
                    "待批阅", "done", "manual", "merged"}
-# 需求稿出来了但老黄还没拍板
+# 需求稿出来了但需求方还没拍板
 UNREVIEWED_STATUS = {"analyzing", "asking", "ready"}
-# 会话 history 里出现这些字样，说明老黄确实动过手
+# 会话 history 里出现这些字样，说明需求方确实动过手
 REVIEW_MARKS = ("批阅意见", "评审补充", "工作台评审", "评审通过", "评审驳回", "批阅可以")
 
 DEFAULT_CFG = {
@@ -354,14 +355,14 @@ def session_live_status(req_id):
 def judge(rec):
     """实时判定：返回 (state, verdict, active_req_id)
 
-    state: reviewed（老黄评审过，跳过） / unreviewed（没评审，加进来） / unknown（无证据）
+    state: reviewed（需求方评审过，跳过） / unreviewed（没评审，加进来） / unknown（无证据）
     会话状态每次现读，避免台账里的旧状态骗人。
     """
     key = _rec_key(rec)
     led = load_ledger()
     override = (led.get("overrides") or {}).get(key)
     if override in ("reviewed", "unreviewed"):
-        return override, f"老黄手动标记为{'已评审' if override == 'reviewed' else '未评审'}", ""
+        return override, R(f"[[owner]]手动标记为{'已评审' if override == 'reviewed' else '未评审'}"), ""
 
     active = ""
     for src in rec.get("sources", []):
@@ -379,7 +380,7 @@ def judge(rec):
         try:
             s = json.load(open(os.path.join(SESSION_DIR, src["req_id"] + ".json"), encoding="utf-8"))
             if any(m in str(h) for h in s.get("history", []) for m in REVIEW_MARKS):
-                return "reviewed", f"需求 {src['req_id']} 有老黄的批阅/评审记录", ""
+                return "reviewed", R(f"需求 {src['req_id']} 有[[owner]]的批阅/评审记录"), ""
         except Exception:
             pass
 

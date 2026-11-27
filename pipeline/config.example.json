@@ -12,10 +12,22 @@
   "volcengine_asr_app_id": "",
   "volcengine_asr_access_key": "",
   "model_roles": {
-    "analyst": {"platform": "deepseek", "model": "deepseek-flash"},
-    "reviewer": {"platform": "moonshot", "model": "kimi-k3.1-pro"},
-    "writer": {"platform": "bailian", "model": "qwen3.8-max"},
-    "verifier": {"platform": "zhipu", "model": "glm-5.3-flash"}
+    "analyst": {
+      "platform": "deepseek",
+      "model": "deepseek-flash"
+    },
+    "reviewer": {
+      "platform": "moonshot",
+      "model": "kimi-k3.1-pro"
+    },
+    "writer": {
+      "platform": "bailian",
+      "model": "qwen3.8-max"
+    },
+    "verifier": {
+      "platform": "zhipu",
+      "model": "glm-5.3-flash"
+    }
   },
   "asr_provider": "volcengine",
   "asr_model": "fun-asr",
@@ -41,5 +53,15 @@
     "max_per_tick": 2,
     "_说明": "录音重发去重：已评审过的自动跳过，没评审过的照常加进来。判定依据落 录音台账.json 可追溯；reuse_transcript 让改了名的同一录音复用历史转写稿不重复计费；keep_separate 让一批重发录音各建各的需求，不被同批归拢并成一条；max_per_tick 限制每轮心跳真调转写的新录音份数，防止一次投十几份把飞书指令通道堵死。改完最多5分钟下一轮心跳生效。"
   },
-  "_说明": "复制本文件为同名 config.json 后填入自己的值；真实密钥与业务数据禁止提交到 git。三把新 key：volcengine_asr_key = 火山新版豆包语音控制台 API Key（UUID 格式，一个就够；旧版控制台才需要 volcengine_asr_app_id + volcengine_asr_access_key），kimi_api_key = Moonshot 开放平台 key（评审员 K3.1 Pro），deepseek_api_key = DeepSeek 官方 key（分析员）。kimi_api_url 只在用国际站时填。缺 key 的角色自动降级到百炼 qwen3.8-flash 并在日志写明（智谱余额不足时不能当兜底），绝不读别的项目文件。asr_provider 默认 volcengine（火山 Seed-ASR 2.0），火山 key 未填或音频通道失败时自动回退百炼 asr_model（fun-asr），不吞件。model_roles 可逐角色改型号/平台。"
+  "_说明": "复制本文件为同名 config.json 后填入自己的值；真实密钥与业务数据禁止提交到 git。三把新 key：volcengine_asr_key = 火山新版豆包语音控制台 API Key（UUID 格式，一个就够；旧版控制台才需要 volcengine_asr_app_id + volcengine_asr_access_key），kimi_api_key = Moonshot 开放平台 key（评审员 K3.1 Pro），deepseek_api_key = DeepSeek 官方 key（分析员）。kimi_api_url 只在用国际站时填。缺 key 的角色自动降级到百炼 qwen3.8-flash 并在日志写明（智谱余额不足时不能当兜底），绝不读别的项目文件。asr_provider 默认 volcengine（火山 Seed-ASR 2.0），火山 key 未填或音频通道失败时自动回退百炼 asr_model（fun-asr），不吞件。model_roles 可逐角色改型号/平台。",
+  "identity": {
+    "owner": "需求方",
+    "leader": "负责人",
+    "leader_full": "负责人",
+    "leader_en": "Leader",
+    "company": "本公司",
+    "product": "AI工作台",
+    "project_dir": "需求项目",
+    "_说明": "真实人名/公司名只填本地 config.json（已 gitignore）；仓库此文件保持通用称谓。角色关系是功能依赖，填回真名后 AI 判断与原来一致。"
+  }
 }

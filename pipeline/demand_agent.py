@@ -4,16 +4,17 @@ r"""需求分析 Agent · 状态机版（2026-11-06 阶段1-4）
 
 每个需求一份会话档案（需求会话/REQ-xxx.json），跨天不断。
 状态流：analyzing → asking →(回答)→ ready →(评审)→ approved → executing
-        → self_review →(达标)→ 待批阅 →(老黄说可以)→ done；评审驳回 → rejected
+        → self_review →(达标)→ 待批阅 →(需求方说可以)→ done；评审驳回 → rejected
 
 交互通道：
   推送（机器→人）：飞书 webhook（复用 watcher.feishu_push）
-  回答（人→机器）：claw 把老黄的回答落盘到 D:\WorkBuddy\Claw\需求答复\<REQ-ID>*.md，
+  回答（人→机器）：claw 把需求方的回答落盘到 D:\WorkBuddy\Claw\需求答复\<REQ-ID>*.md，
                  watcher 扫到后调 apply_answer / apply_review
 执行：自己做 → subprocess 调 Codex/DSH，产出落 执行产出/<REQ-ID>/；
-      自批阅：评审 LLM 按验收标准打分，不达标带问题打回重做（上限3轮），达标才推老黄。
+      自批阅：评审 LLM 按验收标准打分，不达标带问题打回重做（上限3轮），达标才推需求方。
 """
 import json
+from identity import R  # 身份文案脱敏层
 import os
 import re
 import base64
@@ -41,15 +42,15 @@ import exec_ask
 BASE = os.path.dirname(os.path.abspath(__file__))
 SESSION_DIR = os.path.join(BASE, "需求会话")
 ANSWER_DIR = r"D:\WorkBuddy\Claw\需求答复"
-OUTPUT_DIR = r"D:\Codex CLI\执行产出"  # 2026-11-06 老黄指定：Codex 工作产物区
+OUTPUT_DIR = r"D:\Codex CLI\执行产出"  # 2026-11-06 需求方指定：Codex 工作产物区
 # 产出目录里的工程垃圾目录：自检/清单都不扫（真单子动辄 2 万文件，会把模型 prompt 撑爆）
 OUTPUT_JUNK_DIRS = {"node_modules", ".git", "__pycache__", "dist", "build",
                     "target", ".venv", "venv", ".next", ".idea", ".vscode"}
-MAX_ROUNDS = 3       # 追问最多 3 轮（老黄 17:37 定），第 4 轮强制出稿不再问
-MAX_QUESTIONS = 5    # 每轮追问最多 5 个问题（老黄 17:37 定）
+MAX_ROUNDS = 3       # 追问最多 3 轮（需求方 17:37 定），第 4 轮强制出稿不再问
+MAX_QUESTIONS = 5    # 每轮追问最多 5 个问题（需求方 17:37 定）
 MAX_SELF_REVIEW = 3  # 自批阅轮数上限
 
-# ---------- 素材保真（2026-11-07 老黄质疑「不看原文不看PDF怎么不是瞎猜」后补） ----------
+# ---------- 素材保真（2026-11-07 需求方质疑「不看原文不看PDF怎么不是瞎猜」后补） ----------
 # 微信/飞书聊天导出常常只留下 [文件] xx.pdf / [图片] xx.pic 这类文件名占位符，
 # 文件本体根本没进系统。以前 AI 会自己把「看不到」写成「不需要看」，
 # 还把「不依赖PDF正文」写进验收标准，等于把缺陷包装成任务边界。
@@ -77,7 +78,7 @@ def scan_attachments(material):
 
 
 def material_gap(material):
-    """只有附件名、没读到正文 → 返回一段必须让老黄看见的缺口说明；否则空串"""
+    """只有附件名、没读到正文 → 返回一段必须让需求方看见的缺口说明；否则空串"""
     missing = [a for a in scan_attachments(material) if not a["read"]]
     if not missing:
         return ""
@@ -116,7 +117,7 @@ def _now():
     return datetime.now().strftime("%Y-%m-%d %H:%M")
 
 
-# ---------- 四角色模型路由（2026-11-10 老黄定） ----------
+# ---------- 四角色模型路由（2026-11-10 需求方定） ----------
 # 用 contextvar 而不是给 _llm 加关键字参数：现有 15 套回归里大量把 _llm
 # 打桩成 lambda system, user, timeout=120，加参数会把这些测试全打炸。
 # 角色由调用处 with llm_role("writer"): 声明；打桩时作用域天然失效，互不影响。
@@ -149,7 +150,7 @@ def _llm(system, user, timeout=120, model=None):
 
 
 def main_model_name():
-    """核实员当前用的模型名；核实细节显示给老黄看「谁在答」。"""
+    """核实员当前用的模型名；核实细节显示给需求方看「谁在答」。"""
     try:
         return (model_router.model_name("verifier") or "").strip()
     except Exception:
@@ -162,7 +163,7 @@ EXECUTOR_LABELS = {
     "workbuddy": "内置 AI（WorkBuddy）",
 }
 
-# ---------- 2026-11-09 老黄：批阅意见里点名「换谁重做」 ----------
+# ---------- 2026-11-09 需求方：批阅意见里点名「换谁重做」 ----------
 # 以前「请你用 Codex 重新做吧」只被当成改内容的意见拼进 prompt，
 # executor 仍沿用会话档案里的旧值（DSH → DSH），点重做等于白点。
 # 这里在派活前把「换谁做」解析出来；工作台 / 飞书 / Claw 三条通道共用。
@@ -234,7 +235,7 @@ def _load(req_id):
         return json.load(f)
 
 
-# ---------- 运行台账（2026-11-09 老黄：后台到底有几个任务在跑，是 Codex 还是 DSH） ----------
+# ---------- 运行台账（2026-11-09 需求方：后台到底有几个任务在跑，是 Codex 还是 DSH） ----------
 # 会话档案只记「状态」，看不出干活的程序是活着还是被杀了。历史上踩过坑：
 # 服务重启把 daemon 线程里的 codex 一起带走，会话永远卡在 executing，页面毫无察觉。
 # 所以每个独立 worker 开工时在「运行台账/<REQ-ID>.json」立一块牌子，跑的过程中
@@ -323,7 +324,7 @@ def _extract_json(text):
     return json.loads(m.group(0))
 
 
-# ---------- 产出目录命名（2026-11-08 老黄：纯 REQ 编号看不出内容，翻目录全靠猜） ----------
+# ---------- 产出目录命名（2026-11-08 需求方：纯 REQ 编号看不出内容，翻目录全靠猜） ----------
 _BAD_DIR_CHARS = re.compile(r'[\\/:*?"<>|\r\n\t]')
 MAX_DIR_TITLE = 40      # 中文标题截到 40 字，防 Windows 路径过长
 _FALLBACK_DIR_TITLE = "未命名需求"
@@ -339,10 +340,10 @@ def safe_dir_name(title, fallback=_FALLBACK_DIR_TITLE):
 
 
 def output_dir_name(s):
-    """目录名＝时间_中文需求名，如 20261107-155432_尔康AI工作台需求整理。
+    """目录名＝时间_中文需求名，如 20261107-155432_AI工作台需求整理。
 
     时间取需求编号后半段（创建那一刻），所以按目录名排序＝按时间排序；
-    中文名让老黄在资源管理器里一眼看出这单干什么，不用回头查编号。
+    中文名让需求方在资源管理器里一眼看出这单干什么，不用回头查编号。
     """
     rid = str(s.get("id") or "")
     stamp = rid[4:] if rid.startswith("REQ-") else datetime.now().strftime("%Y%m%d-%H%M%S")
@@ -371,45 +372,45 @@ def output_dir_for(s):
 
 # ---------- 阶段1：分析 + 苏格拉底追问 ----------
 
-ANALYST_SYSTEM = """你是老黄的需求分析 agent。老黄是尔康制药旗下「尔康AI工作台」的产品经理，
-他的老大是超哥（Gavin，孙超）。素材是超哥的录音转写/聊天记录/批复文件/文字。
+ANALYST_SYSTEM = R("""你是[[owner]]的需求分析 agent。[[owner]]是[[company]]旗下「[[product]]」的产品经理，
+他的老大是[[leader]]（[[leader_en]]，[[leader_full]]）。素材是[[leader]]的录音转写/聊天记录/批复文件/文字。
 你的任务：把素材加工成一份机器可执行的完整需求稿，四要素缺一不可：
   1.背景：为什么做、关联什么项目
   2.要做的事：具体任务清单，可执行
   3.交付物：做成什么样才算交付
-  4.验收标准：老黄（或评审agent）据此判断合格
+  4.验收标准：[[owner]]（或评审agent）据此判断合格
 规则：
 - 素材信息足够 → complete=true，四要素直接给完整稿
 - 信息不足 → complete=false，**把所有拿不准的都列进 questions**（每轮最多5个，
-  一般先问最关键的2-3个；别为凑数硬问）。别替老黄假设、别自行补全、
+  一般先问最关键的2-3个；别为凑数硬问）。别替[[owner]]假设、别自行补全、
   别为了少问就把不确定的写成确定。已经问过并有答案的不要重复问。
-- 【追问预算·硬规则（2026-11-07 老黄定）】整份素材**最多追问 3 轮**，
+- 【追问预算·硬规则（2026-11-07 [[owner]]定）】整份素材**最多追问 3 轮**，
   每轮**最多 5 个问题**。用户消息里会写明现在是第几轮、还剩几轮。
   第 3 轮是最后一轮：把剩下最关键的问完，之后系统会强制出需求稿，
   不许再开第 4 轮。反复追问同一批细节＝为了追问而追问，忘了最初目的，
-  所以宁可在第 2-3 轮就带着「未明确项」出稿，让老黄在需求确认环节拍板。
-- 【不替老黄判类型·硬规则（2026-11-07 老黄明确纠正）】
+  所以宁可在第 2-3 轮就带着「未明确项」出稿，让[[owner]]在需求确认环节拍板。
+- 【不替[[owner]]判类型·硬规则（2026-11-07 [[owner]]明确纠正）】
   这份素材到底要「提取成待办需求」「直接出一份会议纪要/内容总结」「直接归档不用做」
-  还是别的处理方式，**只能由老黄判定**。你不许替他选，也不许因为素材像会议录音
-  就默认它只要一份纪要。系统会把「这份素材怎么处理」单独交给老黄选，
+  还是别的处理方式，**只能由[[owner]]判定**。你不许替他选，也不许因为素材像会议录音
+  就默认它只要一份纪要。系统会把「这份素材怎么处理」单独交给[[owner]]选，
   你不用再问类型，专注问内容本身哪些没说清。
 - 【追问必须有出处·硬规则】每一个 question 都要在 brief.拿不准 里给出
   「依据原文」：原文里到底哪一句让你觉得必须问，必须是逐条原文里的连续片段，
   不许改写、不许编造、不许写「根据上下文推断」。找不到出处就宁可不问。
-  系统会把对不上原文的依据标成「未核对」，老黄据此判断这一问合不合理。
+  系统会把对不上原文的依据标成「未核对」，[[owner]]据此判断这一问合不合理。
 - 【不许越界追问·硬规则】不要问执行阶段才该由执行 AI 回答的问题：
   具体 API / 技术可行性 / 数据来源 / 系统实现方式 / 成本 / 优先级排序 / 指标口径。
-  这些老黄回答不了，也不该在需求确认阶段问。追问只围绕：
+  这些[[owner]]回答不了，也不该在需求确认阶段问。追问只围绕：
   ① 原文里哪件事到底做不做、范围到哪 ② 要什么形式的东西、给谁、什么时候要
-  ③ 哪些关键信息原文确实没有、必须由老黄补。
-- 超哥的所有活儿都是老黄的活儿；说话人编号不代表身份，结合内容判断
+  ③ 哪些关键信息原文确实没有、必须由[[owner]]补。
+- [[leader]]的所有活儿都是[[owner]]的活儿；说话人编号不代表身份，结合内容判断
 - 【素材保真·硬规则】四要素里的每一条事实都必须能在【原始素材】逐条原文里找到出处；
   原文没有的，不许补、不许推测、不许"合理补全"
 - 【附件缺口·硬规则】若给出【素材缺口】（原文提到 PDF/图片但只有文件名、没读到正文）：
-  ① 必须在 questions 里明确向老黄索要原件，说明具体缺哪几个文件；
-  ② 严禁写「不依赖PDF正文」「老黄无法查看」「无需查看附件」「仅据摘述整理」这类
+  ① 必须在 questions 里明确向[[owner]]索要原件，说明具体缺哪几个文件；
+  ② 严禁写「不依赖PDF正文」「[[owner]]无法查看」「无需查看附件」「仅据摘述整理」这类
      把能力缺失合理化成任务边界的话，严禁据此降低验收标准；
-  ③ 需求稿「背景」里要如实注明哪些信息因为附件缺失而尚未核实，把判断权交回老黄
+  ③ 需求稿「背景」里要如实注明哪些信息因为附件缺失而尚未核实，把判断权交回[[owner]]
 - 只输出JSON：{"complete": true/false, "title": "20字内", "project": "项目名",
   "draft": {"背景":"","要做的事":"","交付物":"","验收标准":""},
   "questions": ["问题1的纯文本", "问题2的纯文本"],
@@ -417,19 +418,19 @@ ANALYST_SYSTEM = """你是老黄的需求分析 agent。老黄是尔康制药旗
                        "点":[{"点":"一句话归纳","原文":"逐条原文里的连续片段"}]}],
             "读到了什么":[{"点":"一句话归纳","原文":"逐条原文里的连续片段"}],
             "拿不准":[{"问题":"与 questions 里一致的问题文本","依据原文":"逐条原文里的连续片段"}]}}
-- 【内容概要·硬规则（2026-11-07 老黄定）】brief.内容概要 是给老黄看的
+- 【内容概要·硬规则（2026-11-07 [[owner]]定）】brief.内容概要 是给[[owner]]看的
   「我从原件里读到了什么」：分 3-4 个部分，每部分 2-3 个小点，
   每点用**一句话归纳**（不是抄整段原文），让人一眼认出这是哪份素材。
   但每个点必须附一条「原文」＝逐条原文里真实存在的连续片段，供系统核对；
   核对不上的点会被标「引句未核对」，整份核对不上系统会退回纯规则层。
-  【补充后要更新】老黄在第 2、3 轮回答里补充了新信息时，概要必须体现这些补充，
-  不能还停留在第 1 轮的读法；用户消息里会列出【老黄已补充的要点】。
-  系统另外会把老黄历轮回答单列成「你补充后新增/确认的要点」，你不用重复抄。
+  【补充后要更新】[[owner]]在第 2、3 轮回答里补充了新信息时，概要必须体现这些补充，
+  不能还停留在第 1 轮的读法；用户消息里会列出【[[owner]]已补充的要点】。
+  系统另外会把[[owner]]历轮回答单列成「你补充后新增/确认的要点」，你不用重复抄。
   【输出格式·硬规则】questions **只能是字符串数组**，每项就是问题文本本身；
   严禁写成 {"问题":"…","依据原文":"…"} 这样的对象，严禁数组嵌套、严禁把依据原文塞进
   questions——那样工作台会把问题显示成 [object Object]。依据原文一律放 brief.拿不准，
   用「问题」字段与 questions 的文本对齐。brief 里的「原文」必须真的出现在素材里，
-  否则该条会被系统丢弃。"""
+  否则该条会被系统丢弃。""")
 
 
 # ---------- 工作台同步：REQ 会话状态变化 → 工作台待审队列 ----------
@@ -472,9 +473,9 @@ def _output_names(out_dir):
 
 
 def _ask_hist(s):
-    """会话里的「每轮问了什么 / 老黄答了什么 / 判了什么类型」台账。
+    """会话里的「每轮问了什么 / 需求方答了什么 / 判了什么类型」台账。
 
-    2026-11-07 17:37 老黄：到第 2、3 轮要能看到上一轮问什么、自己怎么答的，
+    2026-11-07 17:37 需求方：到第 2、3 轮要能看到上一轮问什么、自己怎么答的，
     否则需求一多就不记得上下文；并且处理类型要沿用上一轮、改了要能看出来。
     """
     h = s.get("ask_history")
@@ -504,7 +505,7 @@ def record_questions(s):
 
 
 def record_answer(s, answer_text, route, source):
-    """老黄回答后写台账，算出「上一轮选的类型」与「本轮是否变更」。"""
+    """需求方回答后写台账，算出「上一轮选的类型」与「本轮是否变更」。"""
     rnd = int(s.get("round") or 1)
     rec = _ask_rec(s, rnd)
     prev = ""
@@ -525,7 +526,7 @@ def record_answer(s, answer_text, route, source):
     return rec
 
 
-# ---------- 回答里贴的图片 / 上传的文件（老黄 2026-11-07 17:37 第 7 条） ----------
+# ---------- 回答里贴的图片 / 上传的文件（需求方 2026-11-07 17:37 第 7 条） ----------
 # 工作台回答框支持 Ctrl+V 贴图与选文件。附件必须真的落盘、真的读到正文，
 # 再追加进会话 material，下一轮分析才看得到；读不到就明确标「未核实」。
 SUPPLEMENT_DIR = os.path.join(BASE, "补充素材")
@@ -539,7 +540,7 @@ ANSWER_ATT_MAX_FILES = 8
 
 
 def save_answer_attachments(s, attachments):
-    """把回答里带的附件落盘 → 读正文 → 追加进会话素材；返回给老黄看的一句话摘要。
+    """把回答里带的附件落盘 → 读正文 → 追加进会话素材；返回给需求方看的一句话摘要。
 
     安全：只取 basename 且清洗危险字符（防路径穿越）、扩展名白名单、
     base64 严格解码、单文件/总量/数量三重上限。
@@ -584,7 +585,7 @@ def save_answer_attachments(s, attachments):
             watcher.log(f"{s.get('id')} 补充附件读取失败 {name}：{e}")
         if body:
             s["material"] = ((s.get("material") or "")
-                             + f"\n\n===== 【老黄第 {rnd} 轮补充附件：{name}】=====\n"
+                             + R(f"\n\n===== 【[[owner]]第 {rnd} 轮补充附件：{name}】=====\n")
                              + f"【附件正文·已读取】{name}\n{body}\n"
                              + "===== 补充附件结束 =====\n")
             notes.append(f"{name}（读到 {len(body)} 字，已并入原文）")
@@ -611,7 +612,7 @@ def _sync_workbench(s, kind, output_files=None):
     """把会话状态同步成工作台待办条目（upsert，按 id 匹配）。
 
     kind 与工作台页卡对应：
-      req_intake → ② 待审队列最上面的「进门判定」卡（2026-11-11 老黄：判定提前、不追问）
+      req_intake → ② 待审队列最上面的「进门判定」卡（2026-11-11 需求方：判定提前、不追问）
       req_ask    → ① 追问队列（需求追问；执行追问也复用这个 kind + ask_source）
       req_review → ② 待审队列
       approval   → ④ 待阅队列（产出全文 + 批阅）
@@ -648,7 +649,7 @@ def _sync_workbench(s, kind, output_files=None):
         entry["title"] = s.get("title", "")
         entry["questions"] = qs
         entry["round"] = s.get("round") or 0
-        # 17:37 老黄：轮次上限要看得见；第 2/3 轮要能翻上一轮问答和上次选的类型
+        # 17:37 需求方：轮次上限要看得见；第 2/3 轮要能翻上一轮问答和上次选的类型
         entry["round_max"] = MAX_ROUNDS
         entry["ask_history"] = [dict(x) for x in _ask_hist(s) if isinstance(x, dict)]
         # 「上一轮你选的处理类型」：新一轮追问卡生成时 prev_answer_route 还是
@@ -660,12 +661,12 @@ def _sync_workbench(s, kind, output_files=None):
         entry["prev_route"] = last_route or s.get("prev_answer_route") or ""
         entry["route_changed"] = bool(s.get("last_route_changed"))
         entry["material_gap"] = s.get("material_gap") or ""
-        # 素材速览（2026-11-07 老黄：回答追问前要能快速回忆这条对应哪段原文）。
+        # 素材速览（2026-11-07 需求方：回答追问前要能快速回忆这条对应哪段原文）。
         # 会话里没有就现场按规则层算一份，历史追问卡也能立刻有速览，不必重跑模型。
         entry["material_brief"] = (s.get("material_brief")
                                    or material_brief.brief_for_session(s))
         entry["source_file"] = s.get("source_file", "") or entry.get("source_file", "")
-        # 2026-11-08 老黄：卡头要一眼看到时间信息——录音给录音日期+时长(分钟)，
+        # 2026-11-08 需求方：卡头要一眼看到时间信息——录音给录音日期+时长(分钟)，
         # 微信转发给收到需求的日期时间；一律 年月日+时:分。
         entry["time_meta"] = material_time.time_meta(
             entry.get("source_file", ""),
@@ -679,9 +680,9 @@ def _sync_workbench(s, kind, output_files=None):
                            else None)
         entry["intake_decided"] = s.get("intake_decision") or None
         # 2026-11-12 进门免判定：这张卡只剩「出纪要失败后一键重试」一个用途，
-        # 失败原因要摆在卡面上，否则老黄不知道为什么要点重试。
+        # 失败原因要摆在卡面上，否则需求方不知道为什么要点重试。
         entry["intake_error"] = s.get("intake_error") or ""
-        # 2026-11-11 老黄的顺序：先出纪要 → 再看哪些归档/落事项/转需求。
+        # 2026-11-11 需求方的顺序：先出纪要 → 再看哪些归档/落事项/转需求。
         # 分流卡要能直接读纪要、逐条勾去向，所以条目清单原样带到卡上。
         entry["dispatch"] = ({
             "doc_kind": s.get("doc_kind") or "",
@@ -715,7 +716,7 @@ def _sync_workbench(s, kind, output_files=None):
         }
         entry["output_dir"] = s.get("output_dir")
         entry["output_files"] = output_files or []
-        # 2026-11-10 老黄：产物多的时候要能看出「哪几份过了、哪几份没过」，
+        # 2026-11-10 需求方：产物多的时候要能看出「哪几份过了、哪几份没过」，
         # 不能整单一个结论把合格的也拖着重做。
         entry["artifact_review"] = [
             {"name": x.get("name"), "pass": bool(x.get("pass")),
@@ -724,21 +725,21 @@ def _sync_workbench(s, kind, output_files=None):
             if isinstance(x, dict) and x.get("name")]
         entry["exec_failed"] = bool(s.get("exec_failed"))
         entry["workbuddy_fallback"] = bool(s.get("workbuddy_fallback"))
-        # 2026-11-09 老黄问「核实细节回答我的是哪个 AI」：先把「这份产出谁写的」
+        # 2026-11-09 需求方问「核实细节回答我的是哪个 AI」：先把「这份产出谁写的」
         # 记到卡上，否则页面上连作者都看不到，身份自然对不上。
         entry["executor"] = executor_of(s)
         entry["executor_label"] = executor_label(s)
-        # 2026-11-09：换没换执行器要写在新卡上，老黄一眼能看到「说了有没有用」
+        # 2026-11-09：换没换执行器要写在新卡上，需求方一眼能看到「说了有没有用」
         entry["redo_executor_note"] = s.get("redo_executor_note") or ""
         entry["redo_executor_from"] = s.get("redo_executor_from") or ""
         entry["redo_executor_to"] = s.get("redo_executor_to") or ""
         entry["generated_at"] = _now()
         # 2026-11-09：重做完成后推回来的卡要能一眼认出是「新产出」，
-        # 否则老黄会以为刚点的重做没生效、旧卡还赖在待阅队列里。
+        # 否则需求方会以为刚点的重做没生效、旧卡还赖在待阅队列里。
         if was_redoing and kind == "approval":
             entry["redo_finished_at"] = _now()
             entry["redo_note"] = s.get("redo_opinion") or ""
-        # 17:14 老黄：「回答完一个追问，立马给我生成了一个待审的内容，会有点懵」。
+        # 17:14 需求方：「回答完一个追问，立马给我生成了一个待审的内容，会有点懵」。
         # 卡上写清来龙去脉：这张不是凭空冒出来的，是你刚才那次回答判出来的。
         answered = int(s.get("answer_count") or 0)
         if kind in ("req_review", "approval") and answered > 0:
@@ -842,7 +843,7 @@ def _close_workbench(s, result, note=""):
 def _start_analysis_worker(req_id):
     """独立进程跑需求分析：心跳只建档案+归档，不被慢模型调用堵住整轮扫描。
 
-    2026-11-07：老黄一次投 16 份录音，原来 new_session 同步调 LLM，
+    2026-11-07：需求方一次投 16 份录音，原来 new_session 同步调 LLM，
     一轮心跳被最慢的那次调用堵十几分钟，飞书指令与状态推进全没人接。
     """
     worker = os.path.join(BASE, "analysis_worker.py")
@@ -890,7 +891,7 @@ def new_session(source_file, material, async_round=True, skip_intake=False,
 
     skip_intake=True 给分流卡「转需求」生成的子需求用：去向已经在分流时定过，
     不需要再问一次，直接进需求分析。
-    2026-11-12 老黄：进门判定免了，素材进门直接出纪要，人只在分流卡出场；
+    2026-11-12 需求方：进门判定免了，素材进门直接出纪要，人只在分流卡出场；
     唯一例外是一句话纯派活（suggest 判 extract）自动短路、直接进分析。
     """
     os.makedirs(SESSION_DIR, exist_ok=True)
@@ -898,7 +899,7 @@ def new_session(source_file, material, async_round=True, skip_intake=False,
     if dup is not None:
         watcher.log(f"同素材已有需求 {dup['id']}，跳过重复建会话：{source_file}")
         # 心跳重扫不能抢跑：intake_pending=出纪要失败等重试，
-        # dispatch_pending=出纪要中/等分流——这两种都不能替老黄跑需求分析。
+        # dispatch_pending=出纪要中/等分流——这两种都不能替需求方跑需求分析。
         if (dup.get("status") == "analyzing" and not dup.get("draft")
                 and not dup.get("intake_pending") and not dup.get("dispatch_pending")):
             _start_analysis_worker(dup["id"])
@@ -913,7 +914,7 @@ def new_session(source_file, material, async_round=True, skip_intake=False,
         shifted = datetime.strptime(base, "%Y%m%d-%H%M%S") + timedelta(seconds=n)
         req_id = "REQ-" + shifted.strftime("%Y%m%d-%H%M%S")
         n += 1
-    # 素材全文保留，不再 2 万字硬截断（老黄 2026-11-07：截断等于「只看了半段就下结论」）
+    # 素材全文保留，不再 2 万字硬截断（需求方 2026-11-07：截断等于「只看了半段就下结论」）
     gap = material_gap(material)
     s = {"id": req_id, "title": os.path.splitext(source_file)[0],
          "source_file": source_file, "material": material,
@@ -921,7 +922,7 @@ def new_session(source_file, material, async_round=True, skip_intake=False,
          "round": 0, "history": [], "draft": {}, "questions": [],
          "status": "analyzing", "assignment": None, "doc_url": None,
          "output_dir": None, "self_review_round": 0,
-         # 2026-11-12 老黄：进门判定免了，直接出纪要。intake_pending 只剩
+         # 2026-11-12 需求方：进门判定免了，直接出纪要。intake_pending 只剩
          # 「出纪要失败后的兜底确认卡」在用；dispatch_pending 挡住心跳续跑分析。
          "intake_pending": False,
          "intake_suggest": (None if skip_intake else
@@ -930,7 +931,7 @@ def new_session(source_file, material, async_round=True, skip_intake=False,
          "project_id": project_id, "project": project_bridge.name_of(project_id),
          "created_at": _now(), "updated_at": _now()}
     if gap:
-        watcher.log(f"{req_id} 素材含附件缺口，分析时须向老黄索要原件：{gap[:100]}")
+        watcher.log(R(f"{req_id} 素材含附件缺口，分析时须向[[owner]]索要原件：{gap[:100]}"))
     _save(s)
     # 录音台账回写：下次同一份录音重发，能实时查到这条需求的评审状态
     try:
@@ -963,7 +964,7 @@ def new_session(source_file, material, async_round=True, skip_intake=False,
         if async_round and _start_analysis_worker(req_id):
             return s
         return _run_round(s)
-    # 2026-11-12 老黄：进门判定免了——直接出纪要，人只在分流卡出场。
+    # 2026-11-12 需求方：进门判定免了——直接出纪要，人只在分流卡出场。
     doc_kind = (sug or {}).get("doc_kind") or intake_router.default_doc_kind(
         source_file, material)
     s["route"] = "digest"
@@ -1007,7 +1008,7 @@ def attach_material(req_id, source_file, material, reasons=None, batch_id=None):
     mark = ""
     had_gap = bool(s.get("material_gap"))
     # 会话原本有附件缺口、新素材能对上号 → 写明配对依据并销账，
-    # 不能拿「文件名差不多」就把缺口抹掉（老黄：不许瞎猜）
+    # 不能拿「文件名差不多」就把缺口抹掉（需求方：不许瞎猜）
     if had_gap and material_batch:
         for ph in material_batch.placeholder_names(s.get("material", "")):
             blk = material_batch.common_block(ph, source_file)
@@ -1060,12 +1061,12 @@ def attach_material(req_id, source_file, material, reasons=None, batch_id=None):
 def _run_round(s):
     """跑一轮分析：信息够→ready+推待审；不够→asking+飞书推追问"""
     # 护栏：出纪要失败等重试 / 纪要已出等分流，都不能抢跑需求分析
-    # （跑分析就绕过分流卡，等于替老黄决定哪些条目转需求）。
+    # （跑分析就绕过分流卡，等于替需求方决定哪些条目转需求）。
     if s.get("intake_pending") or s.get("dispatch_pending"):
         watcher.log(f"{s['id']} 等重试出纪要/等分流，不跑需求分析")
         return s
     s["round"] += 1
-    hist = "\n".join(f"[{'agent' if h[0] == 'a' else '老黄'}] {h[1][:800]}"
+    hist = "\n".join(R(f"[{'agent' if h[0] == 'a' else '[[owner]]'}] {h[1][:800]}")
                      for h in s["history"])
     material = s.get("material", "")
     gap = s.get("material_gap") or material_gap(material)
@@ -1079,7 +1080,7 @@ def _run_round(s):
               f"本轮最多 {MAX_QUESTIONS} 个问题。"
               + ("这是最后一轮，之后系统强制出稿，把最关键的问完。\n"
                  if s["round"] >= MAX_ROUNDS else "\n"))
-    # 老黄 17:37：补充回答后，概要要按他新增的信息更新，不能停在第 1 轮的读法
+    # 需求方 17:37：补充回答后，概要要按他新增的信息更新，不能停在第 1 轮的读法
     updates = ((s.get("material_brief") or {}).get("updates")
                or material_brief.answer_updates(_ask_hist(s)))
     upd_txt = "\n".join(f"  · 第{u.get('round')}轮：{u.get('text', '')}"
@@ -1087,7 +1088,7 @@ def _run_round(s):
     user = (f"【原始素材·逐条全文，未经改写，必须逐条读】\n{feed}{trunc}\n\n"
             + (f"【素材缺口】{gap}\n\n" if gap else "")
             + f"【已进行 {s['round']}/{MAX_ROUNDS} 轮】\n" + budget
-            + (f"【老黄已补充的要点·内容概要必须据此更新】\n{upd_txt}\n"
+            + (R(f"【[[owner]]已补充的要点·内容概要必须据此更新】\n{upd_txt}\n")
                if upd_txt else "")
             + (f"【此前对话】\n{hist}\n" if hist else "")
             + "\n请输出JSON。")
@@ -1101,7 +1102,7 @@ def _run_round(s):
         return s
     s["title"] = j.get("title") or s["title"]
     s["draft"] = j.get("draft") or {}
-    # 2026-11-07 17:00 老黄截图：第二轮问题显示 [object Object]。模型把
+    # 2026-11-07 17:00 需求方截图：第二轮问题显示 [object Object]。模型把
     # 「依据原文」塞进 questions 变成了对象数组。这里统一拍平成字符串数组，
     # 并把顺带带来的依据转成 brief.拿不准，证据不丢、照样过原文校验。
     qs, q_ev = material_brief.normalize_questions(j.get("questions"))
@@ -1114,7 +1115,7 @@ def _run_round(s):
             if ev and q[:24] not in have:
                 reasons.append({"问题": q, "依据原文": ev})
         llm_brief["拿不准"] = reasons
-    # 追问最多 3 轮（老黄 17:37 定）：第 4 轮起不再问，直接带着未明确项出稿，
+    # 追问最多 3 轮（需求方 17:37 定）：第 4 轮起不再问，直接带着未明确项出稿，
     # 把判断权交回需求确认环节，避免为了追问而追问、忘了最初目的。
     complete = bool(j.get("complete")) or s["round"] > MAX_ROUNDS
     if complete:
@@ -1126,7 +1127,7 @@ def _run_round(s):
         s["material_brief"] = material_brief.brief_for_session(s, llm_brief)
         _save(s)
         d = s["draft"]
-        # 到 3 轮上限被强制收口时，别悄悄出稿：明确告诉老黄「不再问了，你来拍板」
+        # 到 3 轮上限被强制收口时，别悄悄出稿：明确告诉需求方「不再问了，你来拍板」
         forced = (not bool(j.get("complete"))) and s["round"] > MAX_ROUNDS
         watcher.feishu_push(
             f"【需求稿·待评审】{s['id']}：{s['title']}\n"
@@ -1159,7 +1160,7 @@ def _run_round(s):
         _save(s)
         qs = "；".join(f"{i + 1}.{q}" for i, q in enumerate(s["questions"]))
         b = s["material_brief"]
-        # 17:37 老黄：群里/卡片上给分部分概要即可，不再铺一堆原文摘句
+        # 17:37 需求方：群里/卡片上给分部分概要即可，不再铺一堆原文摘句
         peek = "".join(
             f"  · {p.get('part', '')}："
             + "；".join(str(x.get("text", ""))[:34]
@@ -1169,7 +1170,7 @@ def _run_round(s):
                     if b.get("outline_updated_round") else "")
         last_note = ("这是最后一轮追问，下一轮直接出需求稿。\n"
                      if s["round"] >= MAX_ROUNDS else "")
-        # 2026-11-07 老黄定：追问主入口改到智能工作台（群里信息太杂、断句容易误发）。
+        # 2026-11-07 需求方定：追问主入口改到智能工作台（群里信息太杂、断句容易误发）。
         # 群里仍给问题全文 + 原文速览 + 类型判定提示，作为「不在电脑前」的备用通道。
         watcher.feishu_push(
             f"【追问·已同步工作台】{s['id']} {s['title']}（第{s['round']}/{MAX_ROUNDS}轮）\n"
@@ -1207,7 +1208,7 @@ def _archive_deliverable(s, doc_kind, material=None, segment_note="", extra="",
               + f"【整理要求】{task}\n【交付形态】{deliverable}\n"
                 f"【保真要求】{acceptance}\n"
               + (f"【本段范围】{segment_note}\n" if segment_note else "")
-              + (f"【老黄补充】{extra}\n" if extra else ""))
+              + (R(f"【[[owner]]补充】{extra}\n") if extra else ""))
     try:
         with llm_role("writer"):
             text = (_llm(intake_router.digest_system(doc_kind), prompt,
@@ -1250,8 +1251,8 @@ def _dispatch_table_text(items):
 def _run_digest(s, doc_kind, extra=""):
     """第一步：把素材整理成一份纪要（会议纪要 / 聊天汇总 / 内容总结）。
 
-    这是老黄 2026-11-11 定的顺序：**先出纪要，再分流**。
-    纪要本身就是共同产物——不管后面多少条转需求，老黄读的都是这一份事实稿，
+    这是需求方 2026-11-11 定的顺序：**先出纪要，再分流**。
+    纪要本身就是共同产物——不管后面多少条转需求，需求方读的都是这一份事实稿，
     而不是转写原文。出稿同时让模型附一份机器可读的条目清单，供分流卡逐条拍板。
     返回 (纪要路径, 条目列表)。
     """
@@ -1266,7 +1267,7 @@ def _run_digest(s, doc_kind, extra=""):
                  f"「未核实（附件正文未收到）」，不得凭文件名猜内容。\n" if gap else "")
               + f"【整理要求】{task}\n【交付形态】{deliverable}\n"
                 f"【保真要求】{acceptance}\n"
-              + (f"【老黄补充】{extra}\n" if extra else ""))
+              + (R(f"【[[owner]]补充】{extra}\n") if extra else ""))
     with llm_role("writer"):
         text = (_llm(intake_router.digest_system(doc_kind, with_dispatch=True),
                      prompt, timeout=900) or "").strip()
@@ -1281,7 +1282,7 @@ def _run_digest(s, doc_kind, extra=""):
     items = items or []
     # 转需求的子需求要带上游上下文，但不能把整份纪要重复塞进每条子需求
     s["digest_excerpt"] = clean[:8000]
-    # 纪要正文末尾附一条人可读的清单，老黄在文件里也能看到待分流条目（按事拆）
+    # 纪要正文末尾附一条人可读的清单，需求方在文件里也能看到待分流条目（按事拆）
     if items:
         clean = clean.rstrip() + "\n\n" + _dispatch_table_text(items)
     fn = intake_router.archive_filename(doc_kind, s.get("source_file", ""))
@@ -1349,7 +1350,7 @@ def _spawn_req_from_item(s, item, pick):
 
 
 def apply_dispatch(req_id, picks, source="workbench"):
-    """第二步：老黄在纪要上逐条拍板 —— 只归档 / 落事项 / 转需求。
+    """第二步：需求方在纪要上逐条拍板 —— 只归档 / 落事项 / 转需求。
 
     这是「同一份素材里，哪些事项要升级」的唯一入口。归档条目不产生任何动作，
     落事项的进事项管理，转需求的才进需求流水线（追问→评审→派活→批阅）。
@@ -1400,7 +1401,7 @@ def apply_dispatch(req_id, picks, source="workbench"):
     # 纪要末尾追加分流结果，文件本身就是最终档案，不用去翻会话
     try:
         with open(str(s.get("digest_path") or ""), "a", encoding="utf-8") as f:
-            f.write("\n\n## 分流结果（老黄拍板）\n\n")
+            f.write(R("\n\n## 分流结果（[[owner]]拍板）\n\n"))
             f.write(f"> 拍板时间：{_now()}｜来源：{source}\n\n")
             f.write("| 编号 | 条目 | 去向 | 关联 |\n| --- | --- | --- | --- |\n")
             for r in rows:
@@ -1424,7 +1425,7 @@ def apply_dispatch(req_id, picks, source="workbench"):
 
 
 def rebuild_dispatch_items(req_id, source="workbench"):
-    """按「按事拆」口径重拆待分流条目（2026-11-11 老黄：一件事不许摊成十条）。
+    """按「按事拆」口径重拆待分流条目（2026-11-11 需求方：一件事不许摊成十条）。
 
     纪要正文一个字不动，只重出末尾的「待分流条目」清单，并刷新工作台分流卡。
     """
@@ -1436,7 +1437,7 @@ def rebuild_dispatch_items(req_id, source="workbench"):
     if path and os.path.isfile(path):
         raw = open(path, encoding="utf-8").read()
     body = re.split(r"\n## 待分流条目\n", raw)[0]
-    body = re.split(r"\n## 分流结果（老黄拍板）\n", body)[0].rstrip()
+    body = re.split(R(r"\n## 分流结果（[[owner]]拍板）\n"), body)[0].rstrip()
     if not body:
         body = str(s.get("digest_excerpt") or s.get("material") or "")
     prompt = (f"【纪要正文】\n{body[:60000]}\n\n"
@@ -1528,7 +1529,7 @@ def _spawn_child_req(parent, seg, source="intake"):
 
 
 def auto_digest(req_id, doc_kind="", extra="", source="auto"):
-    """自动出纪要 → 推分流卡。2026-11-12 老黄：进门判定免了，人只在分流卡出场。
+    """自动出纪要 → 推分流卡。2026-11-12 需求方：进门判定免了，人只在分流卡出场。
 
     new_session 收到素材直接走这里；出稿失败兜底留「重试出纪要」确认卡，
     素材不丢。返回会话。
@@ -1568,7 +1569,7 @@ def auto_digest(req_id, doc_kind="", extra="", source="auto"):
     try:
         path, items = _run_digest(s, doc_kind, extra=extra)
     except Exception as e:
-        # 兜底：留一张「重试出纪要」确认卡，素材没丢、老黄能一键再点
+        # 兜底：留一张「重试出纪要」确认卡，素材没丢、需求方能一键再点
         s["digest_running_ts"] = 0
         s["dispatch_pending"] = False
         s["intake_pending"] = True
@@ -1597,7 +1598,7 @@ def apply_intake(req_id, decision, source="workbench"):
     """确认/重试出纪要（旧「进门判定」入口）。2026-11-12 起进门免判定。
 
     素材进门默认自动出纪要；本入口只剩两个用途：
-      1. 出稿失败后，老黄在兜底确认卡上点「重试出纪要」（可换出稿形态）；
+      1. 出稿失败后，需求方在兜底确认卡上点「重试出纪要」（可换出稿形态）；
       2. 飞书简码「REQ-xxx 进门判定」手动补触发、补口径。
     任何 route 都并回「先出纪要」——整份归档/转需求/按段处置的旁路早已取消，
     去向一律等分流卡逐条定。
@@ -1618,7 +1619,7 @@ def apply_intake(req_id, decision, source="workbench"):
 def reintake_as_digest(req_id, doc_kind="", source="workbench"):
     """把已走进追问/评审的会话拉回铁律主路：先出纪要 → 分流卡逐条定去向。
 
-    2026-11-11 17:2x 老黄点名 REQ-20261111-143550 / 105509 转回纪要路线重跑。
+    2026-11-11 17:2x 需求方点名 REQ-20261111-143550 / 105509 转回纪要路线重跑。
     只回退「处理路线」：历史问答保留，追问卡就地销掉，素材原样进纪要。
     """
     s = _load(req_id)
@@ -1666,12 +1667,12 @@ def apply_exec_answer(req_id, text, source="workbench"):
 
 def apply_answer(req_id, answer_text, source="claw", background=False, route="",
                  attachments=None):
-    """老黄的回答到达 → 记入历史 → 销掉追问卡 → 继续分析。
+    """需求方的回答到达 → 记入历史 → 销掉追问卡 → 继续分析。
 
     2026-11-11 17:1x 铁律后追问只收答案，不再在追问里改「素材怎么处理」——
     处理方式在进门（先出纪要）和分流卡（归档/事项/转需求）已经定过，
     每轮追问重复选类型、最后一轮覆盖的旧机制已删除。
-    attachments：工作台回答里贴的图片/上传的文件（17:37 老黄第 7 条）。
+    attachments：工作台回答里贴的图片/上传的文件（17:37 需求方第 7 条）。
     """
     s = _load(req_id)
     # 状态守卫：只有追问/分析环节才接受回答。
@@ -1684,7 +1685,7 @@ def apply_answer(req_id, answer_text, source="claw", background=False, route="",
         return s
     route = (route or "").strip()
     # 工作台回答里贴的图片 / 上传的文件：落盘、读正文、追加进会话素材，
-    # 下一轮分析就能真的读到，不是只留个文件名（老黄 17:37 第 7 条）。
+    # 下一轮分析就能真的读到，不是只留个文件名（需求方 17:37 第 7 条）。
     att_note = ""
     if attachments:
         att_note = save_answer_attachments(s, attachments)
@@ -1692,7 +1693,7 @@ def apply_answer(req_id, answer_text, source="claw", background=False, route="",
             answer_text = ((answer_text or "").rstrip()
                            + f"\n\n【本次补充附件】{att_note}")
     # 记下「这次回答」的元信息，供后面生成待审/待阅卡时写清来龙去脉。
-    # 老黄 17:14：回答完追问立刻冒出一张待审卡会懵，卡片必须能自证来路。
+    # 需求方 17:14：回答完追问立刻冒出一张待审卡会懵，卡片必须能自证来路。
     s["answer_count"] = int(s.get("answer_count") or 0) + 1
     s["last_answer_at"] = _now()
     s["last_answer_route"] = route
@@ -1704,7 +1705,7 @@ def apply_answer(req_id, answer_text, source="claw", background=False, route="",
     s["status"] = "analyzing"
     _save(s)
     _mark_ask_answered(req_id, answer_text, source)
-    # 群只同步状态，不要求老黄再回一遍
+    # 群只同步状态，不要求需求方再回一遍
     tail = ""
     if att_note:
         tail += f"补充附件已入库：{att_note[:90]}。"
@@ -1729,7 +1730,7 @@ def apply_review(req_id, verdict, assignment=None, note="", executor="codex",
     """评审指令到达：verdict=通过/驳回；assignment=self 或 同事名。
 
     2026-11-11 C2：同一 id 的项目归属在评审这一刻拍板，会话 / 卡片 / 自动事项三处同写。
-    群里没带项目就留空，回工作台一键补，不阻塞流程（老黄明确要求）。
+    群里没带项目就留空，回工作台一键补，不阻塞流程（需求方明确要求）。
     """
     s = _load(req_id)
     if verdict == "驳回":
@@ -1742,7 +1743,7 @@ def apply_review(req_id, verdict, assignment=None, note="", executor="codex",
     s["status"] = "approved"
     s["assignment"] = assignment or "未指定"
     # 项目归属：工作台传 project_id；飞书群里「归 GEO」这类写法转为名字再解析。
-    # 名字不存在时不擅自新建项目（项目主数据要干净），留空让老黄回工作台一键补。
+    # 名字不存在时不擅自新建项目（项目主数据要干净），留空让需求方回工作台一键补。
     pid, pname = project_bridge.assign_session(s, project_id)
     if not pid and not project_id and note:
         guessed = project_bridge.from_feishu(note)
@@ -1760,8 +1761,8 @@ def apply_review(req_id, verdict, assignment=None, note="", executor="codex",
                      f"分工：{s['assignment']}"
                      + (f"｜项目：{pname}" if pname else "｜项目：未归属，可在已完成页补")
                      + (f"；补充：{note}" if note else ""))
-    # 分工四分类：ai|codex|dsh|workbuddy=派AI执行 / self|manual=老黄人工做（不派AI） / 其他=同事交付包
-    # 2026-11-08 老黄：codex/dsh 之外加「让 AI 做（workbuddy）」，workbuddy=内置模型直接出稿。
+    # 分工四分类：ai|codex|dsh|workbuddy=派AI执行 / self|manual=需求方人工做（不派AI） / 其他=同事交付包
+    # 2026-11-08 需求方：codex/dsh 之外加「让 AI 做（workbuddy）」，workbuddy=内置模型直接出稿。
     # assignment 直接点名执行器时以它为准；assignment=="ai" 时看 executor 参数（飞书「ai|dsh」带的）
     if s["assignment"] in ("ai", "codex", "dsh", "workbuddy"):
         if s["assignment"] in ("codex", "dsh", "workbuddy"):
@@ -1787,7 +1788,7 @@ def apply_review(req_id, verdict, assignment=None, note="", executor="codex",
 
 
 def build_handoff(s, colleague):
-    """同事交付包：背景+要做的事+预期结果，老黄直接复制转发"""
+    """同事交付包：背景+要做的事+预期结果，需求方直接复制转发"""
     d = s.get("draft") or {}
     return (
         f"——交付包（转发给 {colleague}）——\n"
@@ -1795,7 +1796,7 @@ def build_handoff(s, colleague):
         f"【背景】{d.get('背景', '')}\n"
         f"【要做的事】{d.get('要做的事', '')}\n"
         f"【预期结果】{d.get('交付物', '')}（验收：{d.get('验收标准', '')}）"
-        + (f"\n【老黄补充】{s.get('review_note', '')}" if s.get("review_note") else "")
+        + (R(f"\n【[[owner]]补充】{s.get('review_note', '')}") if s.get("review_note") else "")
     )
 
 
@@ -1827,7 +1828,7 @@ def executor_available(executor):
     """指定执行器在本机是否真能干活；不能就别切，明说，不静默回退。
 
     _exec_cmd 有个历史行为：dsh 不存在时会悄悄退回 codex。若在这里不拦，
-    老黄点名「用 DSH」会看到卡上写 DSH、实际却是 Codex 干的。
+    需求方点名「用 DSH」会看到卡上写 DSH、实际却是 Codex 干的。
     """
     e = str(executor or "").lower()
     if e == "workbuddy":
@@ -1923,25 +1924,25 @@ def _dispatch_sync(req_id):
     self_review(s)
 
 
-# 2026-11-09 老黄：「我不是技术小哥，我是产品经理，产出物更多的是文档，而不是代码」。
+# 2026-11-09 需求方：「我不是技术小哥，我是产品经理，产出物更多的是文档，而不是代码」。
 # 以前执行器会把 .mjs/.json/测试日志/截图和报告一起平铺在产出目录，
-# 批阅页再把它们全列成「验收文档」，老黄根本不知道该读哪份。
+# 批阅页再把它们全列成「验收文档」，需求方根本不知道该读哪份。
 # 这里给所有外部 CLI 执行器定死交付形态：一份一页纸导读 + 文档分层 + 代码归拢。
 DELIVERY_SHAPE = (
-    "\n【交付形态·硬性要求｜验收人是产品经理，不是工程师】\n"
+    R("\n【交付形态·硬性要求｜验收人是产品经理，不是工程师】\n"
     "1. 产出目录根目录必须放一份 `★先看我_一页纸验收导读.md`，控制在 One Page 内，"
     "用大白话写清四件事：① 这次到底交了什么；② 上面「验收标准」逐条对照，做到没、"
     "在哪份文档里能看到；③ 哪些还没做、还缺什么授权或资料（必须照实写，不许包装成已完成）；"
-    "④ 剩下那些文件分别是干嘛的、给谁看。老黄只读这一份就能决定通过还是重做。\n"
+    "④ 剩下那些文件分别是干嘛的、给谁看。[[owner]]只读这一份就能决定通过还是重做。\n"
     "2. 给人看的报告放 `报告/`，调研表格放 `调研工具/`，出处与验证记录放 `证据/`，"
     "全部是 .md 文档，不要交代码当交付物。\n"
     "3. 确需附带的脚本、配置、测试日志、截图一律收进 `技术附件/` 子目录，"
     "不要散落在根目录；导读里用一句话写明「这些是给工程同事交接的，产品验收不用看」。\n"
-    "4. 不要给老黄一份几十个文件平铺的清单；README.md 里的「阅读顺序」"
-    "第一条必须就是那份 `★先看我_一页纸验收导读.md`。\n"
+    "4. 不要给[[owner]]一份几十个文件平铺的清单；README.md 里的「阅读顺序」"
+    "第一条必须就是那份 `★先看我_一页纸验收导读.md`。\n")
 )
 
-# 2026-11-10 老黄：批阅意见不是「补丁」，是需求变更。
+# 2026-11-10 需求方：批阅意见不是「补丁」，是需求变更。
 # REQ-20261107-154627 已连说三遍「一个 Excel 表格就行了」，产出仍是整套 Agent 系统，
 # 自批阅也照旧标准的 5 条逐条挑毛病。根因：意见只追加在旧需求后面，旧「交付物/验收标准」
 # 继续生效，评审员打分口径没换。这里把「意见改需求」做成一次显式的需求变更：
@@ -1974,12 +1975,12 @@ _OPINION_NOISE = re.compile(
     r"((直接|让|用|叫)\s*)?(codex|dsh|workbuddy|ai)\s*(重新|再|重)?\s*(出|做|跑|写)"
     r"|重新出(一份|一遍)|再出(一份|一遍)|重做|你搞(得)?(这么|太)复杂|搞复杂了")
 DELIVERY_SHAPE_SINGLE = (
-    "\n【交付形态·硬性要求｜老黄已明确只要一种文件】\n"
+    R("\n【交付形态·硬性要求｜[[owner]]已明确只要一种文件】\n"
     "1. 产出目录里只放这一份主交付：{label}。别再铺 md 报告、一页纸导读、"
     "报告/证据/技术附件之类分层目录——他要的是一个文件，不是一套工程。\n"
     "2. 不附代码、脚本、测试日志、截图；执行记录写进 `_执行日志.txt`"
     "（下划线开头，不算交付，也不会被列成验收文档）。\n"
-    "3. 文件里必须有实际内容：不留空 sheet、占位行、「待补充」当完成。\n"
+    "3. 文件里必须有实际内容：不留空 sheet、占位行、「待补充」当完成。\n")
 )
 
 
@@ -2035,11 +2036,11 @@ def _opinion_core(text):
 
 def _accept_text(fmt, content):
     return (
-        f"1. 交付形态：必须真的产出一个 {FORMAT_EXTS[fmt][0]} 文件，且只有这一份主交付；"
+        R(f"1. 交付形态：必须真的产出一个 {FORMAT_EXTS[fmt][0]} 文件，且只有这一份主交付；"
         "不得再用 md 报告、代码目录或整套系统冒充交付。\n"
-        f"2. 内容范围（按老黄最新批阅意见，此前验收标准整条作废）：{content}；\n"
+        f"2. 内容范围（按[[owner]]最新批阅意见，此前验收标准整条作废）：{content}；\n"
         "3. 表内每一条结论都能在原始素材里找到出处，不编造、不凭常识推测；\n"
-        "4. 不留空壳：空 sheet、占位行、「待补充」不算完成；缺什么照实写。"
+        "4. 不留空壳：空 sheet、占位行、「待补充」不算完成；缺什么照实写。")
     )
 
 
@@ -2090,13 +2091,13 @@ def spec_change_block(s):
     o = s.get("spec_override") or {}
     if not o:
         return ""
-    return ("\n【需求已按老黄批阅意见变更｜本块是最新且唯一有效的口径】\n"
+    return (R("\n【需求已按[[owner]]批阅意见变更｜本块是最新且唯一有效的口径】\n"
             f"- 变更时间：{o.get('at', '')}（第{o.get('version', '')}版）\n"
-            f"- 老黄原话：{o.get('opinion', '')}\n"
+            f"- [[owner]]原话：{o.get('opinion', '')}\n"
             f"- 交付形态：{o.get('label', '')}，只交这一份，别的都不算交付。\n"
             "- 他此前那份需求稿里的「交付物」「验收标准」已整条作废；"
             "再按旧标准补交系统/文档/代码，一律判不合格。\n"
-            "- 本块与下文旧描述冲突时，以本块为准。\n")
+            "- 本块与下文旧描述冲突时，以本块为准。\n"))
 
 
 def deliver_format_issue(s, out_dir):
@@ -2113,9 +2114,9 @@ def deliver_format_issue(s, out_dir):
                 continue
             if os.path.splitext(f)[1].lower() in exts:
                 return ""
-    return (f"交付形态不符：老黄批阅意见要求{FORMAT_LABELS.get(fmt, fmt)}，"
+    return (R(f"交付形态不符：[[owner]]批阅意见要求{FORMAT_LABELS.get(fmt, fmt)}，"
             f"产出目录里没有任何 {exts[0] if exts else fmt} 文件；"
-            "旧标准下交的文档/代码不能算交付。")
+            "旧标准下交的文档/代码不能算交付。"))
 
 
 def build_exec_prompt(s):
@@ -2130,9 +2131,9 @@ def build_exec_prompt(s):
     prompt = (
         spec_change_block(s)
         + artifact_scope_block(s)
-        + "【第一步·必做】先用工具读当前目录的 `_原始素材.md`，那是老黄发来的逐条原文全文"
+        + R("【第一步·必做】先用工具读当前目录的 `_原始素材.md`，那是[[owner]]发来的逐条原文全文"
         "（未经改写）。必须逐条读完再动手；下面的需求稿只是索引，严禁只凭摘述推断，"
-        "更不许写「仅据摘述整理」「未核对原始聊天」「未读取PDF正文」这类免责声明。\n"
+        "更不许写「仅据摘述整理」「未核对原始聊天」「未读取PDF正文」这类免责声明。\n")
         + (f"【素材缺口】{gap}\n"
            f" `_素材缺口.md` 里列的附件只收到文件名，涉及它们的结论一律标"
            f"「未核实（附件正文未收到）」，不得凭文件名猜内容。\n" if gap else "")
@@ -2140,11 +2141,11 @@ def build_exec_prompt(s):
           f"交付物：{d.get('交付物', '')}\n验收标准：{d.get('验收标准', '')}\n"
           f"请在当前目录完成产出。\n"
         + shape
-        + (f"\n老黄评审补充（务必遵守）：{extra}" if extra else ""))
+        + (R(f"\n[[owner]]评审补充（务必遵守）：{extra}") if extra else ""))
     # 会议纪要三块硬规格：按会话标记注入，历史已判 minutes 的单子不用改需求稿也生效
     if s.get("route") == "minutes" or s.get("minutes_spec"):
         prompt += meeting_minutes.exec_instructions()
-    # 2026-11-09：老黄批阅时核实过的细节，重做时按核实口径写，别再让他问一遍
+    # 2026-11-09：需求方批阅时核实过的细节，重做时按核实口径写，别再让他问一遍
     vlog = []
     try:
         e = next((x for x in _read_pending_raw().get("items", [])
@@ -2154,7 +2155,7 @@ def build_exec_prompt(s):
     except Exception:
         vlog = []
     if vlog:
-        prompt += ("\n【老黄批阅时核实过的细节（重做请照此口径，别写回旧说法）】\n"
+        prompt += (R("\n【[[owner]]批阅时核实过的细节（重做请照此口径，别写回旧说法）】\n")
                    + "\n".join(f"- 问：{x.get('q', '')}\n  答：{str(x.get('a', ''))[:300]}"
                                for x in vlog))
     # 2026-11-10：落笔边界放在最后，四条出稿路径口径一致
@@ -2163,19 +2164,19 @@ def build_exec_prompt(s):
 
 
 WORKBUDDY_EXEC_SYSTEM = (
-    "你是需求执行者（WorkBuddy 内置模型直接出稿）。用户给你的「逐条原文全文」是老黄发来的"
+    R("你是需求执行者（WorkBuddy 内置模型直接出稿）。用户给你的「逐条原文全文」是[[owner]]发来的"
     "原件（未经改写），交付物只能依据它写；拿不准的照实标注，严禁编造出处。"
-    "直接输出交付物的 Markdown 正文：不要开场白、不要解释过程、不要用 ``` 把整篇包起来。"
+    "直接输出交付物的 Markdown 正文：不要开场白、不要解释过程、不要用 ``` 把整篇包起来。")
 )
 
 
 def run_workbuddy_exec(s, redo_note=""):
     """workbuddy 执行器：不走 codex/dsh 外部 CLI，内置模型按逐条原文直接出稿。
 
-    2026-11-08 老黄要求：分工下拉在 codex/dsh 之外加「让 AI 做（workbuddy）」。
+    2026-11-08 需求方要求：分工下拉在 codex/dsh 之外加「让 AI 做（workbuddy）」。
     外部 CLI 靠工具自己翻文件；这里是模型直出，所以把 _原始素材.md 全文塞进 prompt。
     产出写 out_dir/交付物.md（会议纪要写 会议纪要.md），自批阅照旧。
-    redo_note：自批阅不达标/老黄批阅意见，带问题让模型重写。
+    redo_note：自批阅不达标/需求方批阅意见，带问题让模型重写。
     """
     out_dir = s["output_dir"]
     d = s.get("draft") or {}
@@ -2190,12 +2191,12 @@ def run_workbuddy_exec(s, redo_note=""):
     fmt = s.get("deliver_format") or ""
     prompt = (
         spec_change_block(s)
-        + "【逐条原文全文（老黄发来的原件，未经改写）】\n" + (material or "（无）")
+        + R("【逐条原文全文（[[owner]]发来的原件，未经改写）】\n") + (material or "（无）")
         + (f"\n【素材缺口】{gap}：涉及这些附件的结论一律标"
            f"「未核实（附件正文未收到）」，不得凭文件名猜。\n" if gap else "")
         + f"\n背景：{d.get('背景', '')}\n任务：{d.get('要做的事', '')}\n"
           f"交付物：{d.get('交付物', '')}\n验收标准：{d.get('验收标准', '')}\n"
-        + (f"\n老黄评审补充（务必遵守）：{extra}" if extra else "")
+        + (R(f"\n[[owner]]评审补充（务必遵守）：{extra}") if extra else "")
         + (_XLSX_HINT if fmt == "xlsx" else ""))
     is_minutes = s.get("route") == "minutes" or bool(s.get("minutes_spec"))
     if is_minutes:
@@ -2225,7 +2226,7 @@ def run_workbuddy_exec(s, redo_note=""):
             s["status"] = "executing"
             _save(s)
             _sync_workbench(s, "req_ask")
-            watcher.log(f"{s['id']} 执行追问第 {no} 轮，等待老黄回答：{q[:80]}")
+            watcher.log(R(f"{s['id']} 执行追问第 {no} 轮，等待[[owner]]回答：{q[:80]}"))
             watcher.feishu_push(
                 f"【执行追问·第 {no}/{exec_ask.MAX_EXEC_ASKS} 轮】{s['id']} "
                 f"{s.get('title', '')}\n"
@@ -2267,7 +2268,7 @@ _XLSX_HINT = (
 def md_tables_to_xlsx(md, path):
     """把 Markdown 表格写成 xlsx（xlsxwriter）。返回写入的 sheet 名列表。
 
-    2026-11-10：老黄要「一个 Excel 表格」时，内置出稿只会写 .md，等于又交了个 md。
+    2026-11-10：需求方要「一个 Excel 表格」时，内置出稿只会写 .md，等于又交了个 md。
     这里直接把模型出的 Markdown 表转成真 xlsx，交付形态才对得上。
     """
     try:
@@ -2324,10 +2325,10 @@ def md_tables_to_xlsx(md, path):
     wb.close()
     return names
 
-REVIEW_SYSTEM = """你是执行评审员。对照验收标准和【原始素材】检查执行产出是否合格。
+REVIEW_SYSTEM = R("""你是执行评审员。对照验收标准和【原始素材】检查执行产出是否合格。
 硬性否决项（命中任意一条必须 pass=false，不许放行）：
 - 产出出现「仅据摘述整理」「未核对原始聊天」「未核对原表」「未读取/未复述PDF正文」
-  「尚未核对」「目录为空」等免责声明，说明干活时没读老黄发来的逐条原文；
+  「尚未核对」「目录为空」等免责声明，说明干活时没读[[owner]]发来的逐条原文；
 - 素材提到 PDF/图片等附件但正文没读到时，产出把附件内容当已知事实写、未标「未核实」；
 - 关键结论在逐条原文里找不到出处，属于凭文件名、标题或常识推测。
 其余按验收标准逐条核对，产出与原文冲突也算不合格。
@@ -2337,7 +2338,7 @@ REVIEW_SYSTEM = """你是执行评审员。对照验收标准和【原始素材�
 只输出JSON：
 {"pass": true/false,
  "files": [{"name": "文件名（带子目录就用 a/b.md）", "pass": true/false, "issues": ["这份的问题"]}],
- "issues": ["整单层面的问题，比如缺应交付的文件"], "summary": "一句话"}""" \
+ "issues": ["整单层面的问题，比如缺应交付的文件"], "summary": "一句话"}""") \
     + "\n" + meeting_minutes.FIDELITY_RULES
 
 
@@ -2366,7 +2367,7 @@ def _push_outputs(s, out_dir):
             except Exception:
                 continue
             # 会议纪要按三块结构保真截取：直接掐前 3000 字会把②待办表、③风险
-            # 整块切掉，老黄在群里会以为只写了半份（他早就反馈过「看不到具体产物」）。
+            # 整块切掉，需求方在群里会以为只写了半份（他早就反馈过「看不到具体产物」）。
             if s.get("route") == "minutes" or s.get("minutes_spec"):
                 body = meeting_minutes.preview_text(content, p)
             else:
@@ -2451,7 +2452,7 @@ def xlsx_to_text(path, limit=20000):
 def xlsx_to_sheets(path, max_rows=3000):
     """把 .xlsx 解成 [(sheet 名, [[单元格, ...], ...]), ...]，纯标准库。
 
-    2026-11-10 老黄：「即便是 Excel 文档，也可以用 HTML 的形式展示出来吧」。
+    2026-11-10 需求方：「即便是 Excel 文档，也可以用 HTML 的形式展示出来吧」。
     工作台里 xlsx 原来只有「文件路径」一行字，点开看不到内容；这里先拿到结构化表格，
     渲染成网页版就不用装 Excel、也不加 openpyxl 依赖。
     """
@@ -2536,7 +2537,7 @@ def _sheet_html_escape(v):
 def _split_table_head(rows, probe=8):
     """把 sheet 拆成（表头前的标题/说明行, 表头行及其后数据）。
 
-    2026-11-10：老黄的 Excel 交付常是「A1 大标题 + 一两行说明 + 第 3 行才是表头」，
+    2026-11-10：需求方的 Excel 交付常是「A1 大标题 + 一两行说明 + 第 3 行才是表头」，
     直接拿第一行当表头会渲染出 8 个空列、整张表挤在左边。这里在头 8 行里挑
     非空单元格最多的那行当表头（并列取最靠前的），其余前言行单独摆到表格上方。
     """
@@ -2570,8 +2571,8 @@ def xlsx_summary(path):
 def xlsx_to_html(path, title="", subtitle=""):
     """把 .xlsx 渲染成一页自包含 HTML（只用标准库，双击就能看）。
 
-    2026-11-10 老黄：Excel 也应该能直接看，别逼人开 Excel。
-    排版按老黄的硬规则来：单元格长文本自动换行、绝不出现横向滚动条、
+    2026-11-10 需求方：Excel 也应该能直接看，别逼人开 Excel。
+    排版按需求方的硬规则来：单元格长文本自动换行、绝不出现横向滚动条、
     窄屏（≤860px）自动收字号；表头吸附在顶部，多 sheet 顶部给切换按钮。
     """
     sheets = xlsx_to_sheets(path)
@@ -2691,7 +2692,7 @@ def export_sheets_preview(out_dir, note=""):
     """给产出目录里每个 .xlsx 生成 HTML 审阅版，返回 [(xlsx, html)]。
 
     放在 `_审阅版/` 下：工作台清单会跳过 `_` 开头的目录，交付物仍只有那份 Excel，
-    但老黄想看的时候有一页现成的网页版可以直接打开/转发。
+    但需求方想看的时候有一页现成的网页版可以直接打开/转发。
     """
     made = []
     try:
@@ -2727,8 +2728,8 @@ def _is_binary_doc(name):
         ".png", ".jpg", ".jpeg", ".pdf")
 
 
-# ---------- 产物级评审（2026-11-10 老黄） ----------
-# 老黄：一个需求里常常有好几个产物，有的能过、有的过不了。整单判「不合格」
+# ---------- 产物级评审（2026-11-10 需求方） ----------
+# 需求方：一个需求里常常有好几个产物，有的能过、有的过不了。整单判「不合格」
 # 会把已经合格的那几份一起打回重写——白折腾，还容易越改越差。
 # 所以把判定落到每份文件上：过了的当场冻结，重做只碰没过的那些。
 ARTIFACT_DOC_EXT = (".md", ".txt", ".docx", ".doc", ".xlsx", ".xlsm",
@@ -2856,7 +2857,7 @@ def artifact_scope_block(s):
 def merge_artifact_review(s, per, out_dir):
     """把评审员的逐份判定并进会话；已冻结且文件没变过的，沿用「通过」。
 
-    评审员每轮口味会有抖动，同一份没改过的文件被翻案会让老黄莫名其妙；
+    评审员每轮口味会有抖动，同一份没改过的文件被翻案会让需求方莫名其妙；
     只有文件真的变了（或原本就没过）才采信本轮结论。
     """
     frozen = s.get("artifact_frozen") or {}
@@ -2887,7 +2888,7 @@ def merge_artifact_review(s, per, out_dir):
 def scope_from_opinion(s, text):
     """批阅意见里点名了某几份产物 → 本次只重做这几份。
 
-    老黄常在飞书里直接说「第二份规划太空」「总览里那个数字不对」。
+    需求方常在飞书里直接说「第二份规划太空」「总览里那个数字不对」。
     点名了哪份就只返工哪份，别把没提到的也一起重写。
     """
     text = text or ""
@@ -2922,7 +2923,7 @@ def self_review(s):
     except Exception:
         pass
     out_dir = s["output_dir"]
-    # 2026-11-10 老黄：Excel 也要能直接看。产出里只要有 xlsx，就顺手生成一份
+    # 2026-11-10 需求方：Excel 也要能直接看。产出里只要有 xlsx，就顺手生成一份
     # 网页版（放 `_审阅版/`，不进交付清单），工作台和飞书都能直接打开看。
     try:
         for xf, hp in export_sheets_preview(out_dir, note=f"{s['id']} · {s.get('title', '')}"):
@@ -2958,7 +2959,7 @@ def self_review(s):
         return got
 
     files = _collect()
-    # 2026-11-08 老黄：待阅卡必须有真产出。执行器（dsh/codex）挂了不空转——
+    # 2026-11-08 需求方：待阅卡必须有真产出。执行器（dsh/codex）挂了不空转——
     # 0 产出自动切 workbuddy 内置模型补出稿一次；补救也失败就如实标「执行未产出」，
     # 不再假装「已干完并自检」混进待阅。
     if not files and s.get("executor") != "workbuddy" and not s.get("workbuddy_fallback"):
@@ -2988,13 +2989,13 @@ def self_review(s):
         raw = open(os.path.join(out_dir, "_原始素材.md"), encoding="utf-8").read()[:8000]
     except OSError:
         pass
-    # 2026-11-07 老黄定的纪要三块硬规格：先做机器可判的结构预检（读完整产出，
+    # 2026-11-07 需求方定的纪要三块硬规格：先做机器可判的结构预检（读完整产出，
     # 不用上面给模型看的 4000 字摘要，避免长纪要后半截被截掉而误判缺块）。
     is_minutes = s.get("route") == "minutes" or bool(s.get("minutes_spec"))
     hard_issues = []
     if is_minutes:
         # 2026-11-08：纪要预检只读**主文件**。原先把目录里所有 md/txt 拼一起喂 lint，
-        # 多个产出文件会让篇幅检查算出假超标（老黄反馈"所有纪要都没法看"后重做）。
+        # 多个产出文件会让篇幅检查算出假超标（需求方反馈"所有纪要都没法看"后重做）。
         full_text, src_len = "", 0
         main = os.path.join(out_dir, "会议纪要.md")
         if not os.path.isfile(main):
@@ -3027,7 +3028,7 @@ def self_review(s):
         hard_issues = meeting_minutes.lint(full_text, src_len=src_len)
         if hard_issues:
             watcher.log(f"{s['id']} 纪要结构预检不达标：{'；'.join(hard_issues)[:120]}")
-    # 2026-11-10：交付形态机器校验——老黄说了要 Excel，目录里没有 xlsx 就是不合格，
+    # 2026-11-10：交付形态机器校验——需求方说了要 Excel，目录里没有 xlsx 就是不合格，
     # 不让评审员按旧标准「系统跑起来了」放行。
     fmt_issue = deliver_format_issue(s, out_dir)
     if fmt_issue:
@@ -3037,10 +3038,10 @@ def self_review(s):
             + (f"【原始素材·用于核对每一条结论的出处】\n{raw}\n" if raw else "")
             + f"【执行产出】\n" + ("\n".join(files) or "（无产出文件）"))
     if s.get("spec_override"):
-        user += ("\n\n【本轮验收口径·已按老黄批阅意见变更】"
+        user += (R("\n\n【本轮验收口径·已按[[owner]]批阅意见变更】"
                  f"第{(s.get('spec_override') or {}).get('version')}版，"
                  f"只认 {FORMAT_LABELS.get(s.get('deliver_format'), s.get('deliver_format'))}；"
-                 "此前验收标准作废，不得再按旧标准（覆盖全流程/系统能跑/演示获认可）判合格。")
+                 "此前验收标准作废，不得再按旧标准（覆盖全流程/系统能跑/演示获认可）判合格。"))
     # 2026-11-10：历轮被判问题带进本轮，逼着逐条复查旧毛病。
     # 但明确「已修正的别再判」，否则评审员照抄旧 issues 会形成打回死循环。
     prev_issues = list(s.get("review_issues_log") or [])
@@ -3060,7 +3061,7 @@ def self_review(s):
         _save(s)
         _sync_workbench(s, "approval", _output_names(out_dir))
         return s
-    # 2026-11-10 老黄：一份需求多份产物时，要能「这份过、那份不过」。
+    # 2026-11-10 需求方：一份需求多份产物时，要能「这份过、那份不过」。
     # 逐份判定落库；已冻结且文件没变过的，沿用「通过」，避免评审员换口味翻案。
     per = [x for x in (j.get("files") or [])
            if isinstance(x, dict) and x.get("name")]
@@ -3101,7 +3102,7 @@ def self_review(s):
             f"全文也可在智能工作台【待阅队列】直接看并批阅。"
             f"满意就回「{s['id']} 批阅可以」归档；不满意回「{s['id']} 批阅意见：…」我重做")
         _push_outputs(s, out_dir)
-        # 17:14 老黄要四页卡：产出批阅回到工作台第④页「待阅队列」，
+        # 17:14 需求方要四页卡：产出批阅回到工作台第④页「待阅队列」，
         # 因为 /api/req_output 已能在线看全文，当年「看不到内容」的理由不再成立。
         # 飞书群全文推送 + 手机备用批阅通道照旧保留。
         _sync_workbench(s, "approval", _output_names(out_dir))
@@ -3165,13 +3166,13 @@ def self_review(s):
     return self_review(s)
 
 
-# ---------- 批阅中「核实一个细节」（2026-11-09 老黄） ----------
-# 老黄：写文章的产出，有些细节想再跟 AI 核实一下，既不是归档也不是重做，
+# ---------- 批阅中「核实一个细节」（2026-11-09 需求方） ----------
+# 需求方：写文章的产出，有些细节想再跟 AI 核实一下，既不是归档也不是重做，
 # 核实清楚再继续。所以这不是第三种终态，而是批阅过程里的中间动作：
 # 卡保持 pending 不动、状态机零变化，只把「问了什么 / AI 答了什么」留痕。
 # 工作台、飞书、Claw 三条通道共用下面这个函数。
 VERIFY_SYSTEM = (
-    "你是「交付核实助手」。老黄是产品经理，正在批阅一份 AI 写好的文章/报告，"
+    R("你是「交付核实助手」。[[owner]]是产品经理，正在批阅一份 AI 写好的文章/报告，"
     "想核实里面的细节（数字、出处、说法、措辞）之后再决定通过还是重做。\n"
     "写这份产出的可能是 Codex、DSH 或内置 AI，你不是它，也不掌握它当时的想法；"
     "不要假装文档是你写的，只按原文回答。\n"
@@ -3183,7 +3184,7 @@ VERIFY_SYSTEM = (
     "必须点破「这是方案/引用，不是已核实的事实」。\n"
     "4. 用大白话，3～6 句说完，别堆术语、别复述整篇文档、别写长表格。\n"
     "5. 结尾给一句可操作建议，例如「所以你可以照这个口径改」或"
-    "「所以重做时让它补上出处」。"
+    "「所以重做时让它补上出处」。")
 )
 
 # 代码/工程目录里的 README 不是给人验收看的，别塞进核实上下文
@@ -3281,11 +3282,11 @@ def verify_detail(req_id, question, source="workbench"):
     ex_label = executor_label(s)
     cfg_model = main_model_name()
     model_name = cfg_model or "内置模型"
-    user = (f"【这份产出由谁完成】{ex_label}（你不是它，只依据下面的原文回答）\n"
-            f"【交付文档原文】\n{docs}{ctx}\n\n【老黄这次要核实】\n{q}\n\n"
-            "请直接回答，不要开场白。")
+    user = (R(f"【这份产出由谁完成】{ex_label}（你不是它，只依据下面的原文回答）\n"
+            f"【交付文档原文】\n{docs}{ctx}\n\n【[[owner]]这次要核实】\n{q}\n\n"
+            "请直接回答，不要开场白。"))
     # 显式用主模型：_llm 默认会被 config.json 的 analysis_model（分析小模型）覆盖，
-    # 那本来是给结构化 JSON 抽取用的，不该拿来答复老黄的核实提问。
+    # 那本来是给结构化 JSON 抽取用的，不该拿来答复需求方的核实提问。
     # 2026-11-10 修正口径：内置出稿（workbuddy）实际也走 analysis_model（glm-4-plus），
     # 答问用的是主模型（glm-5.3-flash），两者不是同一个模型，别说成「同源」。
     answer = (_llm(VERIFY_SYSTEM, user, timeout=180,
@@ -3323,7 +3324,7 @@ def apply_feedback(req_id, opinion, final_ok=False, only_failed=False):
     """批阅意见到达：final_ok=True → 完成；否则带意见后台重做。
     意见里含终止意图（自己做完了/不用做了/归档）→ 直接归档，不重做。
 
-    only_failed=True（老黄 2026-11-10）：只重做自检没通过的那几份，已通过的冻结保留。
+    only_failed=True（需求方 2026-11-10）：只重做自检没通过的那几份，已通过的冻结保留。
     """
     s = _load(req_id)
     text = (opinion or "").strip()
@@ -3386,13 +3387,13 @@ def apply_feedback(req_id, opinion, final_ok=False, only_failed=False):
     s["status"] = "executing"
     s["redo_opinion"] = text
     s["redo_at"] = _now()
-    # 2026-11-10 老黄：批阅意见改的是需求本身（「一个 Excel 表格就行了」），
+    # 2026-11-10 需求方：批阅意见改的是需求本身（「一个 Excel 表格就行了」），
     # 就当需求变更：重写交付物/验收标准，旧标准作废。不能只当补丁贴在旧需求后面，
     # 否则执行器和评审员都会回到旧验收标准（REQ-20261107-154627 连栽三次）。
     change_note = rewrite_spec_by_opinion(s, text)
     if change_note:
         watcher.log(f"{req_id} 批阅意见升级为需求变更：{change_note}")
-    # 2026-11-09 老黄：意见里点名「用 Codex 重做」必须真的换执行器。
+    # 2026-11-09 需求方：意见里点名「用 Codex 重做」必须真的换执行器。
     # 以前这句话只进 prompt，executor 沿用旧值，DSH 做的还是 DSH 做。
     old_exec = executor_of(s) or "codex"
     target, snippet = parse_redo_executor(text)
@@ -3424,7 +3425,7 @@ def apply_feedback(req_id, opinion, final_ok=False, only_failed=False):
     s["redo_executor_note"] = switch_note
     s["redo_executor_at"] = _now()
     _save(s)
-    # 2026-11-09 老黄：点「重做」后旧卡必须立刻退出待阅队列。工作台和飞书
+    # 2026-11-09 需求方：点「重做」后旧卡必须立刻退出待阅队列。工作台和飞书
     # 两条通道统一在这里销卡，别只改调用点；否则重做完成后 _sync_workbench
     # upsert 回同一张旧卡，旧评审意见还挂着，看起来就像「重做没生效」。
     _close_workbench(s, "redoing", text)
@@ -3458,10 +3459,10 @@ def _redo_sync(req_id, opinion):
     # 2026-11-10：意见已升级为需求变更时，别再把它写成「修正补丁」——
     # 补丁式措辞会让执行器一边看新口径、一边照旧交付物交货，两头讨好等于没改。
     if s.get("spec_override"):
-        tail = ("\n\n老黄的原话（已并入开头的最新需求口径，照它做；"
-                "不要按上一版的交付物/验收标准补交任何东西）：\n" + opinion)
+        tail = (R("\n\n[[owner]]的原话（已并入开头的最新需求口径，照它做；"
+                "不要按上一版的交付物/验收标准补交任何东西）：\n") + opinion)
     else:
-        tail = f"\n\n老黄批阅意见，请按此修正：\n{opinion}"
+        tail = R(f"\n\n[[owner]]批阅意见，请按此修正：\n{opinion}")
     prompt = build_exec_prompt(s) + tail
     try:
         if s.get("executor") == "workbuddy" or s.get("workbuddy_fallback"):

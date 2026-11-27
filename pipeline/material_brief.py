@@ -1,13 +1,13 @@
 # -*- coding: utf-8 -*-
-"""素材速览：让老黄在回答追问前，先看清「AI 到底从原件里读到了什么」。
+"""素材速览：让需求方在回答追问前，先看清「AI 到底从原件里读到了什么」。
 
-老黄 2026-11-07 定的规矩（别理解反了）：
+需求方 2026-11-07 定的规矩（别理解反了）：
 - 不是让 AI 少问、直接出纪要；**拿不准的都要问出来**，
-  由老黄判定这份素材是「提取需求 / 出会议纪要 / 直接归档 / 其它」。
+  由需求方判定这份素材是「提取需求 / 出会议纪要 / 直接归档 / 其它」。
 - 所以速览的作用只是帮他快速回忆「这条对应哪份原件」，好判类型、好答问题。
-- 2026-11-07 17:37 老黄追加：不要把原文整段摘出来，**分几个部分、每部分几个小点**
+- 2026-11-07 17:37 需求方追加：不要把原文整段摘出来，**分几个部分、每部分几个小点**
   给一份概要即可；原文全文仍保留，折叠在卡片底部按需展开核对。
-- 老黄补充回答后，概要要跟着更新，把他新增/确认的要点单列一块。
+- 需求方补充回答后，概要要跟着更新，把他新增/确认的要点单列一块。
 - 概要里的归纳必须配能在逐条原文里核对的连续引句；对不上号的一律标「引句未核对」，
   整份都核对不上就退回纯规则层，绝不把 AI 的推测包装成读过的内容。
 
@@ -15,6 +15,7 @@
 只有引句在原文中校验通过才会展示。
 """
 from __future__ import annotations
+from identity import R  # 身份文案脱敏层
 
 import json
 import os
@@ -34,7 +35,7 @@ SIGNAL_WORDS = (
     "要", "需要", "做", "搞", "安排", "下周", "本周", "明天", "今天", "交付", "出", "给",
     "发", "整理", "汇总", "纪要", "总结", "方案", "报告", "需求", "系统", "平台", "功能",
     "项目", "客户", "部门", "会议", "讨论", "决定", "定", "确认", "上线", "对接", "评审",
-    "立项", "数据", "资料", "网站", "展示", "汇报", "领导", "超哥", "老黄", "工作",
+    "立项", "数据", "资料", "网站", "展示", "汇报", "领导", R("[[leader]]"), R("[[owner]]"), "工作",
     "问题", "先", "再", "别", "不", "必须", "可以", "能不能", "什么时候", "多少",
 )
 STOP_SUB = (
@@ -83,7 +84,7 @@ def detect_kind(source_file, material):
 
 
 def suggest_deliverable(kind):
-    """只作参考提示，最终类型由老黄判定，AI 不替他定。"""
+    """只作参考提示，最终类型由需求方判定，AI 不替他定。"""
     return {
         "会议录音": "一份会议纪要（核心结论／议题与结论／待办表／未决与风险）",
         "文件/批复": "一份批复要点摘要（含未核实项）",
@@ -111,7 +112,7 @@ def split_lines(material):
     return out
 
 
-# ---- 追问文本归一化（2026-11-07 17:00 老黄截图反馈：第二轮问题显示 [object Object]） ----
+# ---- 追问文本归一化（2026-11-07 17:00 需求方截图反馈：第二轮问题显示 [object Object]） ----
 # 分析模型把「每问附依据原文」理解成把依据塞进 questions，返回了
 # [{"问题": "...", "依据原文": "..."}]，而全链路一直按字符串数组用。
 # 这里在数据入口一次性拍平，证据不丢，转成 brief.拿不准 的标准结构。
@@ -178,7 +179,7 @@ def _score_line(text):
 def pick_evidence_lines(lines, max_n=6):
     """按时间轴均匀取 N 段、每段挑信息量最高的一句，覆盖全文前中后。
 
-    老黄要的是「快速回忆这个点对应哪段内容」，所以宁可原文直出、按位置铺开，
+    需求方要的是「快速回忆这个点对应哪段内容」，所以宁可原文直出、按位置铺开，
     也不要 AI 重新写一段摘要（那会丢掉可核对性）。
     """
     usable = [x for x in lines if x["text"] and len(x["text"]) >= 8]
@@ -207,8 +208,8 @@ def pick_evidence_lines(lines, max_n=6):
     return picked
 
 
-# ---- 分部分内容概要（老黄 2026-11-07 17:37：不用把原文都摘出来，给概要即可） ----
-# 老黄原话：「直接列一个你根据原文读取到的内容总结，分为几个部分，几个小点，
+# ---- 分部分内容概要（需求方 2026-11-07 17:37：不用把原文都摘出来，给概要即可） ----
+# 需求方原话：「直接列一个你根据原文读取到的内容总结，分为几个部分，几个小点，
 # 我根据概要基本就能判断出来是哪个了」。原文全文仍保留，折叠在卡片底部按需展开。
 OUTLINE_MAX_PARTS = 4
 OUTLINE_MAX_POINTS = 3
@@ -314,9 +315,9 @@ def _llm_outline(brief, material, max_parts=OUTLINE_MAX_PARTS,
 
 
 def answer_updates(ask_history, limit=8, per_round=3):
-    """把老黄历轮补充回答里「新增/确认的要点」抽出来，作为概要的更新部分。
+    """把需求方历轮补充回答里「新增/确认的要点」抽出来，作为概要的更新部分。
 
-    老黄 17:37 第 3 条：补充追问后，要把已读到的要点按补充内容更新再列出来。
+    需求方 17:37 第 3 条：补充追问后，要把已读到的要点按补充内容更新再列出来。
     """
     out = []
     for h in (ask_history or []):
@@ -364,7 +365,7 @@ def _grams(question, n=3):
 
 
 def match_question(question, lines, min_hits=2):
-    """给一个追问找原文依据；找不到就明说，让老黄判断这问是不是 AI 自己推的。"""
+    """给一个追问找原文依据；找不到就明说，让需求方判断这问是不是 AI 自己推的。"""
     grams = set(_grams(question))
     best, best_hit = None, 0
     for x in lines:
@@ -430,7 +431,7 @@ def build_brief(material, source_file="", questions=None, llm=None,
 
     llm：分析模型顺带输出的结构化 brief（可为空）；为空时纯规则层也完整可用，
          用来给历史追问卡回填，不必重跑模型。
-    ask_history：历轮「问了什么 / 老黄答了什么」，用来把概要更新到最新一轮补充。
+    ask_history：历轮「问了什么 / 需求方答了什么」，用来把概要更新到最新一轮补充。
     """
     material = str(material or "")
     questions = [t for t in (question_text(q) for q in (questions or [])) if t]
@@ -448,7 +449,7 @@ def build_brief(material, source_file="", questions=None, llm=None,
         outline = outline + [{
             "part": f"⌁ 你补充后新增 / 确认的要点（截至第 {updated_round} 轮）",
             "points": [{"text": u["text"], "quote": "", "at": u.get("at", ""),
-                        "checked": True, "src": f"老黄第 {u['round']} 轮回答"}
+                        "checked": True, "src": R(f"[[owner]]第 {u['round']} 轮回答")}
                        for u in updates[:3]],
             "mode": "answers", "from_answers": True,
         }]
@@ -460,7 +461,7 @@ def build_brief(material, source_file="", questions=None, llm=None,
         "span": (ats[0] + "–" + ats[-1]) if ats else "",
         "speakers": len(speakers),
         "suggest_deliverable": suggest_deliverable(kind),
-        # 分部分概要：老黄 17:37 要的「几个部分、几个小点」，原文不再默认铺开
+        # 分部分概要：需求方 17:37 要的「几个部分、几个小点」，原文不再默认铺开
         "outline": outline,
         "outline_mode": "llm" if model_outline else "rule",
         "outline_checked": checked,
@@ -473,9 +474,9 @@ def build_brief(material, source_file="", questions=None, llm=None,
                         else [match_question(q, lines) for q in questions],
         "mode": "hybrid" if model_points else "rule",
         "generated_at": _now(),
-        "note": "概要按原文分部分归纳，每条点开可看对应原句；"
+        "note": R("概要按原文分部分归纳，每条点开可看对应原句；"
                 "「引句未核对」的条目与「没找到直接出处」的追问，"
-                "是 AI 自己推的，老黄可直接判定不合理。",
+                "是 AI 自己推的，[[owner]]可直接判定不合理。"),
     }
 
 
@@ -486,7 +487,7 @@ def brief_for_session(s, llm=None):
                        s.get("ask_history") or [])
 
 
-# ---- 老黄判定的处理类型：只认明确表达，拿不准就退回普通回答 ----
+# ---- 需求方判定的处理类型：只认明确表达，拿不准就退回普通回答 ----
 
 ROUTE_LABELS = {
     "extract": "提取成待办需求",

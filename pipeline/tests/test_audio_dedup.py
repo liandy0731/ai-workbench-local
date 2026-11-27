@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """录音重发去重回归单测（隔离临时目录，不碰真实台账）"""
 import os
+from identity import R  # 身份文案脱敏层
 import json
 import shutil
 import tempfile
@@ -44,9 +45,9 @@ def make_cache(stem, text):
         f.write(text)
 
 
-LONG = ("超哥在会上说，尔康 AI 工作台下一步要把企业微信深度打通，"
+LONG = (R("[[leader]]在会上说，公司 AI 工作台下一步要把企业微信深度打通，"
         "会议录音要能自动转写、自动总结，再把要点同步到云知识库。"
-        "老黄负责把这套流程做成可复制的方案，先跑通一个部门再推广。") * 6
+        "[[owner]]负责把这套流程做成可复制的方案，先跑通一个部门再推广。")) * 6
 
 print("=== 1. 文本归一化与指纹 ===")
 a = "说话人1: 你好 \n 说话人2： 明天开会 [01:23] 确认一下"
@@ -134,7 +135,7 @@ ok(reuse is not None and reuse[0] == textA, "改名重发直接复用历史转�
 ok(ad.cached_transcript(make_audio("全新第二份.m4a", b"ZZZ")) is None, "全新录音不误复用")
 
 new_name = "2026-11-07_151000_新录音.m4a"
-new_text = "超哥新派了一个活，要做一份会议纪要，把本周讨论的三件事写清楚。" * 20
+new_text = R("[[leader]]新派了一个活，要做一份会议纪要，把本周讨论的三件事写清楚。") * 20
 p_new = make_audio(new_name, b"NEW\x0a\x0b")
 ad.link_session(new_name, new_text, "REQ-TEST-NEW")
 rows2 = {r["name"]: r for r in ad.list_records()}

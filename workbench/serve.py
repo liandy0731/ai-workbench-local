@@ -13,6 +13,7 @@ v2 改进：
 - 响应头加 no-store，避免浏览器缓存旧页面
 """
 import datetime
+from identity import R  # 身份文案脱敏层
 import html
 import json
 import os
@@ -110,7 +111,7 @@ def load_pending():
         with open(PENDING, encoding="utf-8") as f:
             d = json.load(f)
         d.setdefault("items", [])
-        # 2026-11-07 老黄要四页卡：产出批阅回到工作台第④页「待阅队列」。
+        # 2026-11-07 需求方要四页卡：产出批阅回到工作台第④页「待阅队列」。
         # 旧的三层屏蔽（数据层/同步层/展示层）全部解除；飞书群全文推送与备用批阅保留。
         return d
     except Exception:
@@ -169,7 +170,7 @@ def _guess_folder(cfg, name):
 
 
 def _project_tag(folder):
-    """项目A-尔康资金申报 -> 尔康资金申报；未分类 -> 其他"""
+    """项目A-公司项目申报 -> 公司项目申报；未分类 -> 其他"""
     if folder in ("未分类", "", None):
         return "其他"
     return folder.split("-", 1)[1] if "-" in folder else folder
@@ -229,7 +230,7 @@ def _render_analysis(item, cfg):
         "",
         f"**分析时间**：{item.get('created_at') or ''}　**审核通过**：{now_str()}　**来源**：{src}",
         "",
-        "## 超哥要老黄干啥",
+        R("## [[leader]]要[[owner]]干啥"),
         d.get("requirement") or "（未识别出明确需求）",
         "",
         "## 上下文关联",
@@ -238,7 +239,7 @@ def _render_analysis(item, cfg):
         "## 预期交付物",
         d.get("deliverable") or "（未明确）",
         "",
-        "## 需要跟超哥确认的问题",
+        R("## 需要跟[[leader]]确认的问题"),
     ]
     lines += [f"- {q}" for q in qs] if qs else ["- （无，需求明确）"]
     lines += [
@@ -250,7 +251,7 @@ def _render_analysis(item, cfg):
     ]
     note = (item.get("review") or {}).get("note") or ""
     if note:
-        lines += ["", "## 审核补充（老黄确认）", note]
+        lines += ["", R("## 审核补充（[[owner]]确认）"), note]
     path = os.path.join(out_dir, f"{time.strftime('%Y-%m-%d_%H%M')}_{stem}.md")
     with open(path, "w", encoding="utf-8") as f:
         f.write("\n".join(lines) + "\n")
@@ -310,7 +311,7 @@ def _ingest(cfg, item, report_path):
 
 
 def finalize_rejected(item):
-    """驳回之后的两件事（2026-11-05 老黄要求补的闭环）：
+    """驳回之后的两件事（2026-11-05 需求方要求补的闭环）：
     1. 反例写回流水线 context.md——watcher 分析时带最近上下文，下次同类内容不再误登记
     2. OB 台账留痕——驳回原因可查，原始素材/录音转写本就在 OB，不删不丢
     任一步失败不影响驳回本身。"""
@@ -364,9 +365,9 @@ def finalize_approved(item):
     return notes
 
 
-PIPELINE_DIR = r"D:\WorkBuddy\老黄专享\超哥需求"
+PIPELINE_DIR = R(r"D:\WorkBuddy\[[owner]]专享\[[leader]]需求")
 
-# ---------- 后台设置：流水线模型/密钥在线配置（2026-11-13 老黄：随时换 key 和模型） ----------
+# ---------- 后台设置：流水线模型/密钥在线配置（2026-11-13 需求方：随时换 key 和模型） ----------
 # 读的是流水线的 config.json（model_router 每轮心跳重读，改完即生效，不用重启）。
 # 密钥只回显「是否已配置 + 尾 4 位」，完整值永不返回前端；保存时留空 = 不改。
 PIPE_CFG = os.path.join(PIPELINE_DIR, "config.json")
@@ -421,7 +422,7 @@ def pipeline_config_view(cfg):
     }
 
 
-# ---------- 执行中页卡（2026-11-09 老黄：看不到后台有多少任务在跑，是 Codex 还是 DSH） ----------
+# ---------- 执行中页卡（2026-11-09 需求方：看不到后台有多少任务在跑，是 Codex 还是 DSH） ----------
 # 三路数据合起来才准：
 #   ① 需求会话档案 —— 哪一单状态还在「执行中 / 自检中」，以及当初派给了哪个执行器；
 #   ② 工作台批阅台账 —— 点过「批阅意见重做」的卡（它已从待阅队列消失，别让人以为丢了）；
@@ -618,9 +619,9 @@ def read_running():
             "last_finished_at": last_finished, "stale_sec": RUN_STALE_SEC}
 
 
-# 2026-11-09 老黄：「我是产品经理，产出物更多是文档，不是代码」。
+# 2026-11-09 需求方：「我是产品经理，产出物更多是文档，不是代码」。
 # 批阅页原来把产出目录里 40 个文件（含 .mjs/.json/.png/测试日志）全平铺成「验收文档」，
-# 老黄根本不知道该读哪份。这里按「人读文档 / 备查文档 / 技术附件」三档分类，
+# 需求方根本不知道该读哪份。这里按「人读文档 / 备查文档 / 技术附件」三档分类，
 # 前端只把人读文档摊开、技术附件默认折叠，并直接给出「唯一必读的那一份」。
 _TECH_EXT = (".js", ".mjs", ".cjs", ".ts", ".css", ".html", ".htm", ".json",
              ".tap", ".py", ".cmd", ".bat", ".ps1", ".log", ".png", ".jpg",
@@ -633,7 +634,7 @@ _TECH_NAME = ("test", "check", "audit", "manifest", "results", "package",
 # 代码子目录里的 README/AGENTS 是给工程师看的，别把它挑成「唯一必读」
 _TECH_README = ("readme.md", "agents.md", "current_progress.md")
 _DOC_DIR = ("报告", "调研工具", "证据", "交付", "docs")
-# 2026-11-18 老黄：「我实际上只需要看这个文档就行了」——那份评估报告本身。
+# 2026-11-18 需求方：「我实际上只需要看这个文档就行了」——那份评估报告本身。
 # 病根：旧 _MUST_HINT 把「★先看我_一页纸验收导读.md」摆在第一位，导读抢了必读位，
 # 真报告反被塞进「其它文档」。导读/总表/核对结果都是**派生件**（摘要），只配当附注。
 # 拆分口径：派生件关键词换成「导读类」，正文档另立「正文关键词」，两边不混。
@@ -646,7 +647,7 @@ _MAIN_DIR = ("报告/", "交付/", "正文/", "docs/", "输出/")
 
 
 def _is_guide(rel):
-    """派生摘要件（导读/总表/核对结果）：老黄要看的是正文，不是别人替他写的一页纸。"""
+    """派生摘要件（导读/总表/核对结果）：需求方要看的是正文，不是别人替他写的一页纸。"""
     b = rel.rsplit("/", 1)[-1].lower()
     return any(k.lower() in b for k in _GUIDE_HINT)
 
@@ -668,7 +669,7 @@ def _output_bucket(rel, ext):
         return "ref"
     if ext in (".md", ".txt", ".csv", ".docx", ".pdf"):
         return "read"
-    # 2026-11-10 老黄：交付物可能就是一份 Excel，它属于「给人看的正文」，
+    # 2026-11-10 需求方：交付物可能就是一份 Excel，它属于「给人看的正文」，
     # 不能塞进技术附件里（否则「唯一必读」永远挑不到它）。
     if ext in (".xlsx", ".xlsm", ".xls"):
         return "read"
@@ -686,7 +687,7 @@ def _pick_must_read(names):
     pool = [n for n in names if not _is_guide(n)]
     if not pool:
         return names[0] if names else ""
-    # ① 交付目录（报告/交付/docs…）里的 .md：能直接出 HTML 审阅版，最省老黄的事
+    # ① 交付目录（报告/交付/docs…）里的 .md：能直接出 HTML 审阅版，最省需求方的事
     md_main = [n for n in pool
                if n.lower().startswith(_MAIN_DIR) and n.lower().endswith(".md")]
     if md_main:
@@ -716,7 +717,7 @@ def _pick_must_read(names):
 def read_req_output(rid):
     """读流水线需求的产出文件内容（文本类直接返回，供工作台批阅页展示）。
 
-    2026-11-08 老黄：交付文档要给「HTML 审阅版」超链接点开看 →
+    2026-11-08 需求方：交付文档要给「HTML 审阅版」超链接点开看 →
     ① 递归列出子目录（交付/、研究/、验收/），name 用 / 相对路径；
     ② 文本类带 content 供卡片内联速览，.html 标 preview 由前端给预览链接。
     ③ 跳过 node_modules/.git 等垃圾目录、清单封顶 50 条（真单子动辄 2 万文件会把卡撑爆）。
@@ -745,7 +746,7 @@ def read_req_output(rid):
                         "preview": ext in (".md", ".txt", ".csv", ".json", ".html", ".htm",
                                            ".xlsx", ".xlsm", ".xls")}
                 if ext in (".xlsx", ".xlsm", ".xls"):
-                    # 2026-11-10 老黄：「Excel 也可以用 HTML 展示出来吧」。
+                    # 2026-11-10 需求方：「Excel 也可以用 HTML 展示出来吧」。
                     # 二进制不往卡片里塞，只给规模摘要；正文由 /api/req_sheet 渲染成网页版。
                     item["sheet"] = True
                     try:
@@ -803,7 +804,7 @@ def read_req_output(rid):
 
 
 # ---------------------------------------------------------------------------
-# 纪要纠错（2026-11-21 老黄）：登记「错词→正确词」，一次同步改
+# 纪要纠错（2026-11-21 需求方）：登记「错词→正确词」，一次同步改
 #   ① 会议纪要 md  ② 逐字转写稿 _原始素材.md  ③ 这条需求的 Q1..Qn 卡片文本
 # 写前整份备份到 output_dir/_纠错备份/<时间戳>/，改错可一键退回（只还原本条卡，
 # 不回滚其他卡在这期间做的分流/批阅状态）。_ 开头的目录不会混进产出列表。
@@ -1098,7 +1099,7 @@ def correct_undo(rid, backup_id=""):
 
 
 # ---------------------------------------------------------------------------
-# 纪要全文下载（2026-11-18 老黄：弹窗里要能直接下载 md / PDF）
+# 纪要全文下载（2026-11-18 需求方：弹窗里要能直接下载 md / PDF）
 # PDF 走本机 Edge 无头打印，不往公用 Python 环境装任何包；中文由浏览器字体渲染。
 # ---------------------------------------------------------------------------
 
@@ -1257,7 +1258,7 @@ def build_minutes_pdf(rid):
 def read_req_file(rid, fname):
     """读单个产出文件全文（HTML 审阅版预览用，不截断）。
 
-    2026-11-08 老黄：交付文档的审阅版统一 HTML，点链接新页打开；
+    2026-11-08 需求方：交付文档的审阅版统一 HTML，点链接新页打开；
     确定不用改后再转 Word / 飞书文档等格式。fname 支持子目录相对路径，防路径穿越。
     """
     da = _pipeline()
@@ -1282,7 +1283,7 @@ def read_req_file(rid, fname):
 
 
 def read_req_sheet(rid, fname):
-    """把产出里的 Excel 现渲染成网页版 HTML（老黄 2026-11-10 要求）。
+    """把产出里的 Excel 现渲染成网页版 HTML（需求方 2026-11-10 要求）。
 
     不用装 Excel、也不用提前导出：任何旧单子的 xlsx 点开就能看表。
     路径校验与 read_req_file 同一套，防穿越。
@@ -1318,7 +1319,7 @@ def read_req_sheet(rid, fname):
 def read_req_material(rid):
     """读需求的逐条原文全文 + 素材速览（追问卡上「展开原文」用）。
 
-    2026-11-07 老黄：回答追问前要先看到 AI 从原件里读到了什么，
+    2026-11-07 需求方：回答追问前要先看到 AI 从原件里读到了什么，
     好快速回忆这条对应哪段内容、判断这问合不合理。全文按需加载，
     不塞进 pending_review.json，以免台账膨胀。
     """
@@ -1386,7 +1387,7 @@ def _regen_worker(rid):
 
 
 def handle_answer(req):
-    """工作台回答追问（2026-11-07 老黄：追问也上工作台，别在群里断句误发）。
+    """工作台回答追问（2026-11-07 需求方：追问也上工作台，别在群里断句误发）。
 
     只负责校验 + 落答案，然后拉独立分析进程，页面立即拿回响应不等模型。
     2026-11-11 17:1x 铁律后追问只收答案，不再选「这份素材怎么处理」——
@@ -1394,7 +1395,7 @@ def handle_answer(req):
     """
     rid = (req.get("id") or "").strip()
     text = (req.get("answer") or "").strip()
-    # 17:37 老黄第 7 条：回答里可以直接贴图片 / 上传文件，随回答一起入库
+    # 17:37 需求方第 7 条：回答里可以直接贴图片 / 上传文件，随回答一起入库
     attachments = req.get("attachments") or []
     if not isinstance(attachments, list):
         raise ValueError("附件格式不对")
@@ -1438,7 +1439,7 @@ def handle_intake(req):
 
 
 def handle_dispatch(req):
-    """纪要分流：老黄在纪要上逐条拍板「只归档 / 落事项 / 转需求」。
+    """纪要分流：需求方在纪要上逐条拍板「只归档 / 落事项 / 转需求」。
 
     2026-11-11 改成「先出纪要再分流」：归档不派活、落事项进事项管理、
     转需求才进追问评审流水线，同一份素材可以三种都有。
@@ -1537,7 +1538,7 @@ def _sync_minutes_title(rid, title):
 
 
 def handle_req_title(req):
-    """追问卡上就地改标题（老黄 17:37：一条录音生成就立刻改标题，加深记忆）。
+    """追问卡上就地改标题（需求方 17:37：一条录音生成就立刻改标题，加深记忆）。
 
     只改标题，不动状态、不重跑模型、不重新生成卡片。
     2026-11-18：分流卡的纪要正文 H1 同步跟着改。
@@ -1548,7 +1549,7 @@ def handle_req_title(req):
         raise ValueError("编号或标题不对")
     data = load_pending()
     hit = next((x for x in data["items"] if x.get("id") == rid), None)
-    # 2026-11-11 老黄：已完成的卡也要能改标题。历史卡（pr 开头）没有会话文件，
+    # 2026-11-11 需求方：已完成的卡也要能改标题。历史卡（pr 开头）没有会话文件，
     # 只有台账里的一条展示记录，所以「找得到台账」就算合法，不再强制 REQ- 前缀。
     if hit is None and not rid.startswith("REQ-"):
         raise ValueError("没找到这条记录")
@@ -1561,7 +1562,7 @@ def handle_req_title(req):
             s = None
         if s is not None:
             s["title"] = title
-            s["title_edited_by"] = "老黄"
+            s["title_edited_by"] = R("[[owner]]")
             s["title_edited_at"] = now_str()
             da._save(s)
             synced = _sync_minutes_title(rid, title)
@@ -1576,7 +1577,7 @@ def handle_req_title(req):
 def handle_verify(req):
     """批阅中「核实一个细节」：只问答、不改状态、卡继续留在④待阅队列。
 
-    2026-11-09 老黄：写文章的产出想先跟 AI 核实细节，不是归档也不是重做。
+    2026-11-09 需求方：写文章的产出想先跟 AI 核实细节，不是归档也不是重做。
     核心逻辑在 demand_agent.verify_detail（工作台 / 飞书 / Claw 共用），
     这里只做入口校验，绝不碰 status / review / redo 字段。
     """
@@ -1590,13 +1591,13 @@ def handle_verify(req):
     if item is None:
         raise ValueError("这条产出不在待阅队列里，没法核实")
     rec = _pipeline().verify_detail(rid, q, source="workbench")
-    # 身份一起回给页面（2026-11-09 老黄问「这里回答我的到底是哪个 AI」）：
+    # 身份一起回给页面（2026-11-09 需求方问「这里回答我的到底是哪个 AI」）：
     # 写产出的执行器 ≠ 回答核实的助手，别让他在不知情的情况下以为在问作者。
     return {"ok": True, "q": rec["q"], "answer": rec["a"], "at": rec["at"],
             "answer_who": rec.get("answer_who", ""),
             "executor_label": rec.get("executor_label", ""),
             "same_ai": bool(rec.get("same_ai")),
-            # 答复要当场弹给老黄看（2026-11-09 15:36：只写进卡片他找不到），
+            # 答复要当场弹给需求方看（2026-11-09 15:36：只写进卡片他找不到），
             # 连「依据哪几份文档」一起回，让他能判断这话可信不可信。
             "files": rec.get("files") or []}
 
@@ -1673,20 +1674,20 @@ def handle_review(req):
                 result = "approved"
                 note = "批阅通过"
             else:
-                # 2026-11-10 老黄：产物多的时候可以「只重做没通过的那几份」，
+                # 2026-11-10 需求方：产物多的时候可以「只重做没通过的那几份」，
                 # 已经通过的不跟着返工。scope=failed 由前端按钮传进来。
                 scope_failed = (payload.get("scope") or "").strip() == "failed"
                 da.apply_feedback(rid,
                                   (payload.get("reason") or "").strip() or "工作台批阅：需重做",
                                   only_failed=scope_failed)
-                # 2026-11-09 老黄：点「重做」后这条记录应从待阅队列消失。
+                # 2026-11-09 需求方：点「重做」后这条记录应从待阅队列消失。
                 # 旧代码特意把 status 留在 pending，卡就一直挂在第④页；
                 # 重做完成后 self_review 会重新推一张「新产出」卡，不会丢结果。
                 result = "redoing"
                 note = ("只重做未通过的产物，已通过的原样保留"
                         if scope_failed else "批阅意见已转 agent 重做")
         else:
-            # 需求稿评审：approve 带分工 + 老黄补充信息；reject=驳回
+            # 需求稿评审：approve 带分工 + 需求方补充信息；reject=驳回
             if action == "approve":
                 assign = (payload.get("assign") or "").strip()
                 extra = (payload.get("note") or "").strip()
@@ -1749,8 +1750,8 @@ def handle_review(req):
     return {"ok": True, "status": item["status"]}
 
 
-# ---------- 跟干活的 agent 当面聊（2026-11-25 老黄） ----------
-# 场景：产出不满意时，比起写「批阅意见 → 重做」这封单向信，老黄更想开个真终端
+# ---------- 跟干活的 agent 当面聊（2026-11-25 需求方） ----------
+# 场景：产出不满意时，比起写「批阅意见 → 重做」这封单向信，需求方更想开个真终端
 # 跟 Codex / Claude Code 当面勾兑。这里只做两件事：开窗口、把改好的产出收回待阅卡。
 # 刻意不碰需求状态机（不销卡、不改 status），避免和 watcher / exec_worker 抢写同一份 JSON。
 AGENT_CHAT_CMDS = {
@@ -1797,9 +1798,9 @@ def _chat_card(rid):
 def _write_chat_brief(rid, card, outdir):
     """点「跟作者聊」时，把这条需求的完整背景落盘到产出目录，让 CLI 一进来就能读。
 
-    2026-11-25 老黄：既然选了跟作者深聊，就默认他要认真改，得让作者在工作空间里
+    2026-11-25 需求方：既然选了跟作者深聊，就默认他要认真改，得让作者在工作空间里
     读到完整背景，而不是靠他手动复制三行摘要。素材沿用需求档案的 build_exec_prompt
-    （重做时喂给执行 AI 的同一份口径），另加老黄的追问回答、批阅记录、核实问答、
+    （重做时喂给执行 AI 的同一份口径），另加需求方的追问回答、批阅记录、核实问答、
     逐份验收结果——这些原本只在台账/档案里，CLI 看不到。
 
     落盘失败绝不阻断开终端：写不了就返回错误说明，让终端照常起，页面能看见原因。
@@ -1829,7 +1830,7 @@ def _write_chat_brief(rid, card, outdir):
             errs.append(f"任务口径生成失败：{e}")
         ah = [x for x in (s.get("ask_history") or []) if isinstance(x, dict)]
         if ah:
-            parts += ["## 二、老黄追问的回答（别再问第二遍）", ""]
+            parts += [R("## 二、[[owner]]追问的回答（别再问第二遍）"), ""]
             for h in ah:
                 qs = h.get("questions") or []
                 parts.append(f"### 第 {h.get('round', '?')} 轮 · {h.get('at', '')}")
@@ -1842,7 +1843,7 @@ def _write_chat_brief(rid, card, outdir):
                 parts.append("")
         note = str(s.get("review_note") or "").strip()
         if note:
-            parts += ["## 三、老黄的批阅意见", "", note, ""]
+            parts += [R("## 三、[[owner]]的批阅意见"), "", note, ""]
         issues = [x for x in (s.get("review_issues_log") or []) if isinstance(x, dict)]
         if issues:
             parts += ["### 历轮评审指出的问题", ""]
@@ -1861,7 +1862,7 @@ def _write_chat_brief(rid, card, outdir):
     if entry:
         vl = [x for x in (entry.get("verify_log") or []) if isinstance(x, dict)]
         if vl:
-            parts += ["## 四、老黄核实过的细节（照此口径，别写回旧说法）", ""]
+            parts += [R("## 四、[[owner]]核实过的细节（照此口径，别写回旧说法）"), ""]
             for x in vl[-8:]:
                 parts.append(f"- 问：{x.get('q', '')}")
                 parts.append(f"  答：{str(x.get('a', ''))[:400]}")
@@ -1886,7 +1887,7 @@ def _write_chat_brief(rid, card, outdir):
     parts += ["## 七、你现在该做什么", "",
               "1. 先读同目录 `★先看我_一页纸验收导读.md`、`_原始素材.md` 和本报告正文，"
               "对照上面「逐份验收结果」里没通过的项。",
-              "2. 老黄会当面告诉你具体要改什么；以他现场说的为准，本文件只是背景。",
+              R("2. [[owner]]会当面告诉你具体要改什么；以他现场说的为准，本文件只是背景。"),
               "3. 改完的文件直接写回本目录；他回工作台点「收新产出」就能看到。",
               ""]
     if errs:
@@ -1924,7 +1925,7 @@ def agent_chat_info(rid):
 
 
 def agent_chat_open(rid, agent):
-    """在产出目录里开一个真的交互式终端，老黄自己跟 agent 说。"""
+    """在产出目录里开一个真的交互式终端，需求方自己跟 agent 说。"""
     card = _chat_card(rid)
     if not card:
         raise ValueError("待阅队列里找不到这张产出卡")
@@ -1944,7 +1945,7 @@ def agent_chat_open(rid, agent):
         _wt = os.path.join(os.environ.get("LOCALAPPDATA") or "",
                            "Microsoft", "WindowsApps", "wt.exe")
         wt = _wt if os.path.exists(_wt) else ""
-    # 2026-11-25 老黄实测：LocalMachine 执行策略 RemoteSigned，npm 装的 codex.ps1 /
+    # 2026-11-25 需求方实测：LocalMachine 执行策略 RemoteSigned，npm 装的 codex.ps1 /
     # claude.ps1 是本地未签名脚本，被拦成 SecurityError，终端只剩光秃秃的 PS 提示符。
     # 加进程级 Bypass：只对这个新窗口生效，不改系统/用户策略，关掉即失效。
     ps = ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-NoExit", "-Command"]
@@ -2050,7 +2051,7 @@ class Handler(SimpleHTTPRequestHandler):
             self._send_json({"ok": True, "app": APP_TAG, "port": self.server.server_address[1]})
             return
         if p == "/api/agent_chat":
-            # 2026-11-25 老黄：跟干活的 agent 当面聊——弹窗初始化数据
+            # 2026-11-25 需求方：跟干活的 agent 当面聊——弹窗初始化数据
             try:
                 q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
                 rid = (q.get("id") or [""])[0]
@@ -2065,7 +2066,7 @@ class Handler(SimpleHTTPRequestHandler):
             self._send_json(load_pending())
             return
         if p == "/api/running":
-            # 2026-11-09 老黄：「看不到后台到底有多少任务正在执行中，是 Codex 还是 DSH」
+            # 2026-11-09 需求方：「看不到后台到底有多少任务正在执行中，是 Codex 还是 DSH」
             try:
                 self._send_json(read_running())
             except Exception as e:
@@ -2073,7 +2074,7 @@ class Handler(SimpleHTTPRequestHandler):
                                  "items": [], "summary": {}}, 500)
             return
         if p == "/api/correct_preview":
-            # 2026-11-21 老黄：纠错前先预览「旧词→新词」会在三处各命中几处（只读）
+            # 2026-11-21 需求方：纠错前先预览「旧词→新词」会在三处各命中几处（只读）
             try:
                 q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
                 rid = (q.get("id") or [""])[0]
@@ -2125,7 +2126,7 @@ class Handler(SimpleHTTPRequestHandler):
                 self._send_json({"ok": False, "error": str(e)}, 400)
             return
         if p == "/api/req_output_pdf":
-            # 2026-11-18 老黄：全文弹窗里一键下载 PDF（Edge 无头打印，中文不乱码）
+            # 2026-11-18 需求方：全文弹窗里一键下载 PDF（Edge 无头打印，中文不乱码）
             try:
                 q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
                 rid = (q.get("id") or [""])[0]
@@ -2144,7 +2145,7 @@ class Handler(SimpleHTTPRequestHandler):
                 self._send_json({"ok": False, "error": str(e)}, 400)
             return
         if p == "/api/req_file":
-            # 2026-11-08 老黄：文档交付物给 HTML 审阅版超链接。
+            # 2026-11-08 需求方：文档交付物给 HTML 审阅版超链接。
             # raw=1 时 .html 交付物直接以 text/html 直出（本身就是审阅版）；否则回 JSON 全文给 preview.html 渲染
             try:
                 q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
@@ -2165,7 +2166,7 @@ class Handler(SimpleHTTPRequestHandler):
                 self._send_json({"ok": False, "error": str(e)}, 400)
             return
         if p == "/api/req_sheet":
-            # 2026-11-10 老黄：Excel 交付物也要能直接在网页里看（不用开 Excel）
+            # 2026-11-10 需求方：Excel 交付物也要能直接在网页里看（不用开 Excel）
             try:
                 q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
                 rid = (q.get("id") or [""])[0]
@@ -2188,7 +2189,7 @@ class Handler(SimpleHTTPRequestHandler):
                 self.wfile.write(data)
             return
         if p == "/api/req_regen":
-            # 2026-11-08 老黄：待阅卡没产出文件时，一键用 workbuddy 内置模型补出稿。
+            # 2026-11-08 需求方：待阅卡没产出文件时，一键用 workbuddy 内置模型补出稿。
             # 模型出稿要几十秒，丢后台线程跑，前端靠轮询看到新产出。
             try:
                 q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
@@ -2229,7 +2230,7 @@ class Handler(SimpleHTTPRequestHandler):
     def do_POST(self):
         p = urllib.parse.urlparse(self.path).path
         if p in ("/api/agent_chat/open", "/api/agent_chat/submit"):
-            # 2026-11-25 老黄：开真终端 / 收新产出回待阅
+            # 2026-11-25 需求方：开真终端 / 收新产出回待阅
             try:
                 n = int(self.headers.get("Content-Length") or 0)
                 body = json.loads(self.rfile.read(n).decode("utf-8") or "{}")
@@ -2243,7 +2244,7 @@ class Handler(SimpleHTTPRequestHandler):
                 self._send_json({"ok": False, "error": str(e)}, 400)
             return
         if p in ("/api/correct_apply", "/api/correct_undo"):
-            # 2026-11-21 老黄：纠错执行 / 一键退回
+            # 2026-11-21 需求方：纠错执行 / 一键退回
             try:
                 n = int(self.headers.get("Content-Length") or 0)
                 body = json.loads(self.rfile.read(n).decode("utf-8") or "{}")

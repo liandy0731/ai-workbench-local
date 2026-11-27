@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""需求提炼与派活：保真落笔边界 + 返工问题累积（2026-11-10 老黄）
+"""需求提炼与派活：保真落笔边界 + 返工问题累积（2026-11-10 需求方）
 
 背景：验收标准只写「每条内容都能回溯到原文」，没定义清楚，评审员在
 「逐字照抄」和「自由发挥」两个极端之间来回判；同一张 153946 换 DSH/Codex
@@ -11,6 +11,7 @@
 用法：python test_fidelity_rules.py
 """
 import io
+from identity import R  # 身份文案脱敏层
 import json
 import os
 import shutil
@@ -125,7 +126,7 @@ print("=== E. 两处口径措辞 ===")
 ok("AI已干完并自检通过" not in SRC_DA,
    "不再把自检说成验收认证")
 ok("自检未发现明显问题，请你批阅" in SRC_DA,
-   "自检改称预筛，决定权交回老黄")
+   R("自检改称预筛，决定权交回[[owner]]"))
 ok("就是写这份产出的内置 AI" not in SRC_DA,
    "核实助手不再冒充出稿 AI")
 ok("same_ai = False" in SRC_DA,

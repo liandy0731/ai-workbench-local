@@ -1,18 +1,18 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-r"""四角色模型路由（2026-11-10 老黄定）
+r"""四角色模型路由（2026-11-10 需求方定）
 
 一句话：把「谁在干活」和「用哪家的哪个模型、哪把 key」分开。
 调用方只声明自己是哪个角色；型号、接口地址、密钥、关思考写法全部收在这一个
 文件里，型号写在 config.json 的 model_roles，不散到四个函数里去。
 
-四个角色（国产平替对位，2026-11-10 14:2x 老黄再调整）：
+四个角色（国产平替对位，2026-11-10 14:2x 需求方再调整）：
   analyst  分析员｜追问 / 需求稿 / 素材归类 → DeepSeek V4.1 Flash（deepseek-flash）
   reviewer 评审员｜按验收标准自检        → Kimi K3.1 Pro（kimi-k3.1-pro）
   writer   写手  ｜内置出稿 / 重写        → Qwen3.8-Max（qwen3.8-max）
   verifier 核实员｜核实细节              → 智谱 GLM-5.3-Flash（原样保留）
 
-老黄 2026-11-10 的三条硬要求：
+需求方 2026-11-10 的三条硬要求：
   1. DeepSeek 走他自己重新给的官方 key，**不再复用电竞化酒店改造那把**；
   2. Kimi 走 Moonshot 开放平台自有账号（K3.1 Pro），也不走百炼；
   3. 百炼 key 只留给 Qwen 写手和录音转写的回退通道。
@@ -39,7 +39,7 @@ import requests
 BASE = os.path.dirname(os.path.abspath(__file__))
 CONFIG = os.path.join(BASE, "config.json")
 LOG = os.path.join(BASE, "watcher.log")
-# 2026-11-10 14:2x 老黄明确：「DeepSeek 的 key 我重新写一个给你，不要用电竞化酒店改造的 key」。
+# 2026-11-10 14:2x 需求方明确：「DeepSeek 的 key 我重新写一个给你，不要用电竞化酒店改造的 key」。
 # 因此彻底移除过去「留空自动读别的项目配置文件」的回退。
 # deepseek_api_key 是分析员唯一密钥来源；留空只降级到百炼并在日志写明，绝不读别的项目文件。
 
@@ -73,7 +73,7 @@ PLATFORMS = {
         "temperature": True,
         "label": "智谱官方",
     },
-    # 2026-11-13 老黄要求预留：ccSwitch 等 OpenAI 兼容代理，接 Claude/GPT 等模型。
+    # 2026-11-13 需求方要求预留：ccSwitch 等 OpenAI 兼容代理，接 Claude/GPT 等模型。
     # 用法：角色 platform 填 "custom"，config.json 填 custom_api_url（完整
     # /v1/chat/completions 地址）+ custom_api_key。key 缺失自动走既有降级逻辑。
     "custom": {
@@ -196,7 +196,7 @@ def resolve(role, model_override=None, cfg=None, force_fallback=False):
     p = PLATFORMS[platform]
     url = p["url"] or (cfg.get("api_url") or "").strip()
     if platform == "moonshot":
-        # 老黄的 Moonshot 账号可能在国际站；kimi_api_url 可覆盖，默认国内站
+        # 需求方的 Moonshot 账号可能在国际站；kimi_api_url 可覆盖，默认国内站
         url = (cfg.get("kimi_api_url") or "").strip() or url
     if platform == "custom":
         # ccSwitch 等本地/远程 OpenAI 兼容代理，地址完全由配置决定；
@@ -313,7 +313,7 @@ def describe():
 
 
 def asr_provider():
-    """录音转写走哪家。2026-11-10 14:2x 老黄定：主路径换火山 Seed-ASR 2.0。
+    """录音转写走哪家。2026-11-10 14:2x 需求方定：主路径换火山 Seed-ASR 2.0。
 
     volcengine  火山豆包录音文件识别 2.0（默认，0.8 元/小时）
     bailian     阿里云百炼（回退通道，key 未填或火山失败时自动接管，不吞件）

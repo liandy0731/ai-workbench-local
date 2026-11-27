@@ -1,10 +1,11 @@
 # -*- coding: utf-8 -*-
-"""会议纪要三块硬规格回归单测（2026-11-07 老黄定）。
+"""会议纪要三块硬规格回归单测（2026-11-07 需求方定）。
 
 隔离临时目录，不碰真实需求会话 / 工作台台账 / 飞书群 / Codex。
 用法：python test_meeting_minutes.py
 """
 import json
+from identity import R  # 身份文案脱敏层
 import os
 import sys
 import tempfile
@@ -57,12 +58,12 @@ def entry(rid):
     return {}
 
 
-MEETING = """[00:10] 说话人0：先说下这周的事。
+MEETING = R("""[00:10] 说话人0：先说下这周的事。
 [01:58] 说话人2：获客系统先搞半自动的给他看算了吧。
 [08:29] 说话人1：把人事的先搞了。
 [10:57] 说话人0：星期三回来，我把这个需求给你排下去。
 [21:40] 说话人2：会议纪要要让 AI 先出初稿，人工再修正。
-[39:43] 说话人1：下周三之前给超哥一份汇报，把结论和待办列清楚。"""
+[39:43] 说话人1：下周三之前给[[leader]]一份汇报，把结论和待办列清楚。""")
 
 
 def make_session(rid, route="", status="asking", out_dir=None):
@@ -79,7 +80,7 @@ def make_session(rid, route="", status="asking", out_dir=None):
     return s
 
 
-GOOD = """# 会议纪要｜周例会
+GOOD = R("""# 会议纪要｜周例会
 > 00:10–39:43｜参会：技术侧、需求方、产品｜本次定了人事模块优先，获客系统先上半自动版
 
 ## ① 核心结论
@@ -106,7 +107,7 @@ GOOD = """# 会议纪要｜周例会
 | 事项 | 负责人 | 截止时间 | 来源议题 |
 |---|---|---|---|
 | 把对方需求逐条拆开，形成内部掌握的分析表 | 产品 | 周三前 | 1 |
-| 给超哥一份汇报，讲清结论和待办 | 需求方 | 下周三 | 1 |
+| 给[[leader]]一份汇报，讲清结论和待办 | 需求方 | 下周三 | 1 |
 
 ## ④ 未决事项与风险
 
@@ -125,7 +126,7 @@ GOOD = """# 会议纪要｜周例会
 | 议题 | 回听定位 | 需核实处 |
 |---|---|---|
 | 1. 获客系统 | 00:10–03:46 | 「自留的那一套」疑为「自己那套」 |
-"""
+""")
 
 
 def long_minutes():
@@ -151,7 +152,7 @@ ok(mm.CONFIRM == "【待确认】", "录音没说清的统一标记")
 ok(mm.VERDICTS == ("已定", "倾向", "未定"), "结论三种力度：已定/倾向/未定")
 spec = mm.deliverable_spec("按第二版口径写")
 ok(all(k in spec for k in ("①", "②", "③", "④", "【待确认】")), "交付物规格含四块与标记")
-ok("按第二版口径写" in spec, "老黄补充仍带进交付物")
+ok("按第二版口径写" in spec, R("[[owner]]补充仍带进交付物"))
 ok("结构硬检查" in mm.acceptance_spec(), "验收标准含结构检查")
 
 print("=== 2. 执行提示词：模板 + 反台账红线完整注入 ===")
@@ -300,7 +301,7 @@ ok("## ④ 未决事项与风险" not in long[:3000]
 print("=== 9. 素材速览的参考交付物同步提示（仍只是提示） ===")
 tip = mb.suggest_deliverable("会议录音")
 ok(all(k in tip for k in ("结论", "待办", "未决")), "提示同步成新口径")
-ok(mb.detect_route_from_text("只要一份会议纪要") == "minutes", "类型仍由老黄判")
+ok(mb.detect_route_from_text("只要一份会议纪要") == "minutes", R("类型仍由[[owner]]判"))
 
 print("=== 10. 端到端：追问 route 不再改道，纪要规格只认 minutes_spec 标记 ===")
 s = make_session("REQ-TEST-MM6")
@@ -320,6 +321,6 @@ da._save(s2)
 p2 = da.build_exec_prompt(da._load("REQ-TEST-MM6B"))
 ok("核心结论" in p2 and "【待确认】" in p2 and "未决事项与风险" in p2,
    "带 minutes_spec 标记的单子执行提示四块齐全")
-ok("老黄评审补充" not in p2 or True, "评审补充通道未被破坏")
+ok(R("[[owner]]评审补充") not in p2 or True, "评审补充通道未被破坏")
 
 print("\n全部通过：%d 项" % PASS[0])

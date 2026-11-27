@@ -12,7 +12,7 @@
 
 页面入口 `http://127.0.0.1:8765/`，共七个页卡：① 今天 ② 追问队列 ③ 待审队列 ④ 事项管理 ⑤ 待阅队列（产出批阅）⑥ 执行中 ⑦ 已完成（只读归档）。飞书群是不在电脑前时的备用通道，两边驱动同一套状态。
 
-> **这个仓库是代码快照，不是运行目录。** 生产环境仍在原来的两个文件夹（`D:\WorkBuddy\个人工作台\workbench` 和 `D:\WorkBuddy\老黄专享\超哥需求`）。clone 下来不能直接覆盖，要按下面「换机器怎么跑」先改路径。
+> **这个仓库是代码快照，不是运行目录。** 生产环境仍在原来的两个文件夹（`D:\WorkBuddy\个人工作台\workbench` 和 `D:\WorkBuddy\需求方专享\负责人需求`）。clone 下来不能直接覆盖，要按下面「换机器怎么跑」先改路径。
 
 ## 目录结构
 
@@ -36,7 +36,7 @@ ai-workbench-local/
 │   ├── config.example.json      → 复制成 config.json
 │   ├── pipeline_config.example.json → 复制成 pipeline_config.json
 │   └── *.example.json           data / projects / tasks / pending_review 的空骨架
-└── pipeline/                  ② 需求流水线（生产目录：老黄专享\超哥需求）
+└── pipeline/                  ② 需求流水线（生产目录：需求方专享\负责人需求）
     ├── demand_agent.py         核心：分析、追问、派单、批阅、核实、销卡
     ├── watcher.py              心跳守护：扫 inbox、录音转写、调度执行（47823）
     ├── model_router.py         四角色模型路由：型号 / 密钥 / 关思考写法 / 运行时兜底
@@ -86,7 +86,7 @@ python pipeline/feishu_link.py             # 飞书通道，可选
 所以 `unittest discover` 不适用。最省事是在**生产目录**里跑，那里测试与源码同级：
 
 ```bash
-cd D:\WorkBuddy\老黄专享\超哥需求
+cd D:\WorkBuddy\需求方专享\负责人需求
 python test_model_router.py                 # 单套，123 项逻辑断言（全打桩、不联网）
 python test_volc_asr.py                    # 火山转写链路，53 项打桩断言
 python test_model_router.py --live          # 额外用真 key 给四角色各发一次最小请求
@@ -101,17 +101,23 @@ python test_model_router.py --live          # 额外用真 key 给四角色各�
 > 复制到 `pipeline/` 同级再执行，或改各测试里的 `BASE`。新增的
 > `test_model_router.py` 已做双路径兼容，单独跑没问题。
 
-## 保留的真实信息（重要）
+## 身份文案与脱敏（重要）
 
-代码里的**提示词、注释、测试用例保留了真实人名和项目名**（「超哥」「老黄」「尔康」「资金申报」等）。这些不是脏数据：识别录音里谁在说话、把需求归到哪个项目，都依赖这些词，改成占位符会直接破坏功能。`pipeline/material_time.py` 文档注释里出现过的一处手机号已脱敏为 `13XXXXXXXXX`。
+代码、提示词、注释、测试用例、文档里**一律不含真实人名/公司名**，统一用占位符 `[[key]]`（如 `[[owner]]` / `[[leader]]` / `[[company]]`）。运行时由 `identity.py` 的 `R()` 从本地 `config.json` 的 `identity` 段读取并填回真实值；未配置时回落到通用称谓（需求方 / 负责人 / 本公司 / AI工作台），clone 出来不填任何真实信息也能正常跑。
 
-**因此本仓库设为私有。若以后要转公开，必须先做一轮完整脱敏**（人名、项目名、内部目录名、示例文本、测试素材），并重新检查所有 `example.json` 与提交历史。
+**为什么用占位符而不是直接删**：真实姓名是**功能依赖**——录音转写里判断谁在说话、AI 判断「谁派活给谁」、需求归到哪个项目，都靠这些词。占位符 + 本地配置填回，功能与原来逐字一致，同时快照里看不到真实身份。
+
+配置方法：复制 `pipeline/config.example.json` 为 `config.json`，在 `identity` 段填自己的值；该文件已被 `.gitignore` 排除，不会进仓库。`workbench/` 同理（自带 `identity.py`）。`pipeline/` 与 `workbench/` 各有一份 `identity.py`，内容一致，分别给同目录代码用。
+
+手机号等其它敏感信息已脱敏为 `13XXXXXXXXX`。`docs/` 与 `README.md` 里的示例均为通用称谓。
+
+**仓库仍为私有**：提交历史（本版本之前）可能残留真实身份。若以后要转公开，需先重写提交历史（`git filter-repo`）再开放。
 
 ## 快照对应的版本
 
 对应 2026-11-17 生产版本（基线为 11-10 生产版本），含 11-09 的 7 轮优化（批阅重做销卡、验收导读只留 1 份必读、新增「核实细节」中间动作、第⑤页卡「执行中」、标明回答的是哪个 AI、核实结果弹窗、批阅意见点名执行器），11-10 第 8 轮：把「什么叫保真」写成四方共用的【落笔边界】、历轮返工问题累积进下一轮、自检改称预筛、核实助手标明独立模型；以及 11-10 第 9 轮：**四角色国产模型平替**（分析员 DeepSeek V4.1 Flash / 评审员 Kimi K2.6 / 写手 Qwen3.8-Max / 核实员 GLM-5.3-Flash），DeepSeek 与 Kimi 各走官方 key 不经百炼，新增 `model_router.py` 统一管型号、密钥与关思考写法，缺 key 自动降级；录音转写型号改成可配置（默认仍是 `paraformer-v2`，可一行切 `fun-asr`）。以及 11-10 第 10 轮：**录音转写主路径换火山 Seed-ASR 2.0**（百炼 `fun-asr` 留作自动回退）、**评审员升 Kimi K3.1 Pro**（思考关不掉，改 `reasoning_effort=low`）、**DeepSeek 不再复用电竞酒店那份旧 key**、智谱余额不足时的运行时兜底。全套回归 **18 套 933 项全绿**。更细的变更记录在生产目录的交接文档里（未上传）。
 
-**11-11 ~ 11-13 补记**：流水线「进门直出纪要」改造落地——进门判定取消（老黄 11-12 拍板，只留 ≤300 字纯派活短路直接进需求分析），一切素材进门自动出纪要再逐条定去向；新增 `builtin_asr.py`（WorkBuddy 内置转写优先，排队超 40 分钟或失败落豆包兜底）、`material_brief.py`、`task_bridge.py` 等模块；`model_router.py` 支持 `custom` 平台（ccSwitch 等 OpenAI 兼容代理接 Claude/GPT，`custom_api_url` + `custom_api_key` 配，缺地址直接报错不乱打门）。
+**11-11 ~ 11-13 补记**：流水线「进门直出纪要」改造落地——进门判定取消（需求方 11-12 拍板，只留 ≤300 字纯派活短路直接进需求分析），一切素材进门自动出纪要再逐条定去向；新增 `builtin_asr.py`（WorkBuddy 内置转写优先，排队超 40 分钟或失败落豆包兜底）、`material_brief.py`、`task_bridge.py` 等模块；`model_router.py` 支持 `custom` 平台（ccSwitch 等 OpenAI 兼容代理接 Claude/GPT，`custom_api_url` + `custom_api_key` 配，缺地址直接报错不乱打门）。
 
 **11-17 补记**：**依赖隔离**——流水线改用专用 venv `envs\chaoge-watcher`，`启动心跳.bat` 与注册表自启项一并切换。原因是 11-16 往共用的 `versions\3.13.12` 装 faster-whisper 把 requests / openai / python-docx / mutagen / lark-oapi / xlsxwriter 清掉了，watcher 启动即死且不留日志，静默停摆三天。详见 `requirements.txt` 顶部说明。
 

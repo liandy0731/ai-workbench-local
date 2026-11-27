@@ -7,7 +7,7 @@
 用法：python exec_worker.py <REQ-ID> [exec|review|redo]
   exec   = 跑 CLI 产出后做自批阅（默认）
   review = 产出已在，只补做自批阅
-  redo   = 按老黄的批阅意见重做（意见存在会话档案 redo_opinion）
+  redo   = 按需求方的批阅意见重做（意见存在会话档案 redo_opinion）
   execask= 执行追问超时未答，按最保守口径继续出稿（2026-11-11）
 """
 import os
@@ -19,7 +19,7 @@ sys.path.insert(0, BASE)
 
 import demand_agent  # noqa: E402
 
-# 2026-11-09 老黄要「执行中」页卡：worker 开工立牌、跑的时候报平安、收工撤牌。
+# 2026-11-09 需求方要「执行中」页卡：worker 开工立牌、跑的时候报平安、收工撤牌。
 # 牌子让工作台能看出是哪个执行器在跑哪一单，也能发现进程被杀后卡死的僵尸任务。
 _STAGE = {"exec": "正在写产出", "review": "正在自检", "redo": "正在按批阅意见重做",
           "execask": "执行追问超时，按最保守口径继续"}

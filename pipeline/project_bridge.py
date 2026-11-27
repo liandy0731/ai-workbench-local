@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """项目主数据：C2 的「项目主轴」唯一真相源 = 工作台 data.json 的 projects。
 
-2026-11-11 老黄拍板：
+2026-11-11 需求方拍板：
 - 项目主数据只认 `D:\\WorkBuddy\\个人工作台\\workbench\\data.json` 里那 7 个；
 - `pipeline_config.json` 的 project_rules 降级成「知识库放哪个文件夹」的归档规则，
   不再当项目清单用；
@@ -132,7 +132,7 @@ def assign_session(s, value):
         s["project_id"] = pid
         s["project"] = pname
     else:
-        # 老黄在群里报了个不存在的名字：不擅自建项目，留空回工作台一键补
+        # 需求方在群里报了个不存在的名字：不擅自建项目，留空回工作台一键补
         s["project_id"] = ""
         s["project"] = str(value or "").strip()[:40]
     return pid, pname
