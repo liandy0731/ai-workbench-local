@@ -19,6 +19,8 @@ import sys
 import tempfile
 
 BASE = os.path.dirname(os.path.abspath(__file__))
+if os.path.basename(BASE) == "tests":
+    BASE = os.path.dirname(BASE)
 WORKBENCH_DIR = r"D:\WorkBuddy\个人工作台\workbench"
 sys.path.insert(0, BASE)
 sys.path.insert(0, WORKBENCH_DIR)

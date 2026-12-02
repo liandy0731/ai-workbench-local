@@ -39,6 +39,17 @@ import project_bridge
 import task_bridge
 import exec_ask
 
+def is_minutes_session(s):
+    """纪要会话判定。
+
+    2026-12-02：新流程进门一律 digest 路线，doc_kind=minutes；老单可能是
+    route=minutes 或带 minutes_spec 标记。三套口径必须都认，否则会议纪要的
+    正文规格和 lint 自检会被整条跳过（11-11 起纪要正文全是时间戳的根因）。
+    """
+    return (s.get("route") == "minutes" or bool(s.get("minutes_spec"))
+            or s.get("doc_kind") == "minutes")
+
+
 BASE = os.path.dirname(os.path.abspath(__file__))
 SESSION_DIR = os.path.join(BASE, "需求会话")
 ANSWER_DIR = r"D:\WorkBuddy\Claw\需求答复"
@@ -1280,6 +1291,15 @@ def _run_digest(s, doc_kind, extra=""):
         clean = ("> ⚠️ 模型出稿失败，以下是逐条原文照录，需人工整理。\n\n" + src[:60000])
         watcher.feishu_push(f"{s['id']} 纪要继续出稿失败，已改为原文照录，请人工整理")
     items = items or []
+    # 2026-12-02：出纪要这一步也跑结构硬检（此前只在自批阅跑，且条件落空）。
+    # 只记日志不自动重写——重写会再烧一次模型，按需求方意见决定要不要重出。
+    if doc_kind == "minutes":
+        try:
+            _issues = meeting_minutes.lint(clean, src_len=len(re.sub(r"\s", "", src)))
+            if _issues:
+                watcher.log(f"{s['id']} 纪要出稿自检不达标：{'；'.join(_issues)[:160]}")
+        except Exception as _e:
+            watcher.log(f"{s['id']} 纪要出稿自检异常：{_e}")
     # 转需求的子需求要带上游上下文，但不能把整份纪要重复塞进每条子需求
     s["digest_excerpt"] = clean[:8000]
     # 纪要正文末尾附一条人可读的清单，需求方在文件里也能看到待分流条目（按事拆）
@@ -1557,6 +1577,9 @@ def auto_digest(req_id, doc_kind="", extra="", source="auto"):
     s["dispatch_pending"] = True
     s["route"] = "digest"
     s["doc_kind"] = doc_kind
+    # 2026-12-02：补纪要标记。没有它，执行/自批阅的纪要规格与 lint 全被跳过。
+    if doc_kind == "minutes":
+        s["minutes_spec"] = meeting_minutes.SPEC_VERSION
     s["intake_decision"] = {"route": "digest", "doc_kind": doc_kind,
                             "note": extra or "", "segments": [],
                             "auto": "自动出纪要（进门判定已取消）",
@@ -2143,7 +2166,7 @@ def build_exec_prompt(s):
         + shape
         + (R(f"\n[[owner]]评审补充（务必遵守）：{extra}") if extra else ""))
     # 会议纪要三块硬规格：按会话标记注入，历史已判 minutes 的单子不用改需求稿也生效
-    if s.get("route") == "minutes" or s.get("minutes_spec"):
+    if is_minutes_session(s):
         prompt += meeting_minutes.exec_instructions()
     # 2026-11-09：需求方批阅时核实过的细节，重做时按核实口径写，别再让他问一遍
     vlog = []
@@ -2198,7 +2221,7 @@ def run_workbuddy_exec(s, redo_note=""):
           f"交付物：{d.get('交付物', '')}\n验收标准：{d.get('验收标准', '')}\n"
         + (R(f"\n[[owner]]评审补充（务必遵守）：{extra}") if extra else "")
         + (_XLSX_HINT if fmt == "xlsx" else ""))
-    is_minutes = s.get("route") == "minutes" or bool(s.get("minutes_spec"))
+    is_minutes = is_minutes_session(s)
     if is_minutes:
         prompt += meeting_minutes.exec_instructions()
     prompt += "\n" + meeting_minutes.FIDELITY_RULES
@@ -2368,7 +2391,7 @@ def _push_outputs(s, out_dir):
                 continue
             # 会议纪要按三块结构保真截取：直接掐前 3000 字会把②待办表、③风险
             # 整块切掉，需求方在群里会以为只写了半份（他早就反馈过「看不到具体产物」）。
-            if s.get("route") == "minutes" or s.get("minutes_spec"):
+            if is_minutes_session(s):
                 body = meeting_minutes.preview_text(content, p)
             else:
                 body = content[:3000] + ("\n…（内容过长已截断，完整文件随后私发/见本机）"
@@ -2991,7 +3014,7 @@ def self_review(s):
         pass
     # 2026-11-07 需求方定的纪要三块硬规格：先做机器可判的结构预检（读完整产出，
     # 不用上面给模型看的 4000 字摘要，避免长纪要后半截被截掉而误判缺块）。
-    is_minutes = s.get("route") == "minutes" or bool(s.get("minutes_spec"))
+    is_minutes = is_minutes_session(s)
     hard_issues = []
     if is_minutes:
         # 2026-11-08：纪要预检只读**主文件**。原先把目录里所有 md/txt 拼一起喂 lint，
