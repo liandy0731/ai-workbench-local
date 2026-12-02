@@ -1480,6 +1480,28 @@ def handle_task_undo(req):
     return {"ok": ok, "message": msg}
 
 
+def handle_rollback(req):
+    """回退一步：把已完成的卡/事项退回上一个人力决策点（2026-12-02 [[owner]] 定）。
+
+    scope=req  需求卡 → 退回待审/追问/待阅队列，会话落到人工决策点，旧产物另存 _旧版
+    scope=task 事项   → 已完成回进行中、已终止回待处理
+    全程备份 + 审计日志；不撤销派生子需求/事项，确认框里提示。
+    """
+    import sys
+    if PIPELINE_DIR not in sys.path:
+        sys.path.insert(0, PIPELINE_DIR)
+    import rollback as rb
+    scope = (req.get("scope") or "req").strip()
+    rid = (req.get("id") or "").strip()
+    if not rid:
+        raise ValueError("缺少要回退的编号")
+    if scope == "task":
+        return rb.rollback_task(rid)
+    if scope == "req":
+        return rb.rollback_req(rid, _pipeline())
+    raise ValueError("回退类型不对")
+
+
 def handle_task_to_req(req):
     """事项「升级为需求」：带项目、分工、进度日志生成一条正式需求，走完整流水线。
 
@@ -2357,7 +2379,7 @@ class Handler(SimpleHTTPRequestHandler):
                 self._send_json({"ok": False, "error": str(e)}, 400)
             return
         if p in ("/api/intake", "/api/dispatch", "/api/project_new", "/api/task_undo",
-                 "/api/task_to_req"):
+                 "/api/task_to_req", "/api/rollback"):
             try:
                 n = int(self.headers.get("Content-Length", 0))
                 if n <= 0 or n > 256 * 1024:
@@ -2367,7 +2389,8 @@ class Handler(SimpleHTTPRequestHandler):
                       "/api/dispatch": handle_dispatch,
                       "/api/project_new": handle_project_new,
                       "/api/task_undo": handle_task_undo,
-                      "/api/task_to_req": handle_task_to_req}[p]
+                      "/api/task_to_req": handle_task_to_req,
+                      "/api/rollback": handle_rollback}[p]
                 self._send_json(fn(req))
             except Exception as e:
                 self._send_json({"ok": False, "error": str(e)}, 400)

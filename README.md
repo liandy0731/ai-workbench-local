@@ -1,6 +1,6 @@
 # ai-workbench-local
 
-本机运行的「智能工作台」**全量代码快照**。私有仓库。当前版本：`v2026.12.02-1617`（快照时间：2026-12-02 16:17）。
+本机运行的「智能工作台」**全量代码快照**。私有仓库。当前版本：`v2026.12.02-2244`（快照时间：2026-12-02 22:44）。
 
 > **第一次拿到这套仓库？** 先看 `docs/新人上手指南.md`：30 秒搞懂结构 → 建环境 → 填配置 → 改路径 → 起服务 → 日常怎么用。其余文档是深入阅读用。
 
@@ -50,7 +50,7 @@ ai-workbench-local/
     ├── material_*.py / meeting_minutes.py / audio_dedup.py 等  素材处理
     ├── 启动心跳.bat             一键起 watcher
     ├── config.example.json     → 复制成 config.json，填自己的密钥
-    └── tests/                  25 套回归测试（脚本式断言，含 test_audio_dedup_regression.py 录音去重、test_minutes_intake_spec.py 纪要规格注入、test_minutes_correct.py 纪要纠错）
+    └── tests/                  26 套回归测试（脚本式断言，含 test_audio_dedup_regression.py 录音去重、test_minutes_intake_spec.py 纪要规格注入、test_rollback.py 回退一步、test_minutes_correct.py 纪要纠错）
 ```
 
 ## 仓库里没有什么，为什么
@@ -96,7 +96,7 @@ python test_volc_asr.py                    # 火山转写链路，53 项打桩�
 python test_model_router.py --live          # 额外用真 key 给四角色各发一次最小请求
 ```
 
-全套 **25 套**逐个跑 `for %f in (test_*.py) do python %f`（cmd）即可；各套输出自带断言计数，不再写死总数。
+全套 **26 套**逐个跑 `for %f in (test_*.py) do python %f`（cmd）即可；各套输出自带断言计数，不再写死总数。
 测试里有一部分是静态断言（检查前后端接口契约、页面元素 id），不依赖真实密钥与业务数据。
 
 > **仓库快照里直接跑会红**：`pipeline/tests/` 比 `pipeline/` 低一层，而多数测试写死了

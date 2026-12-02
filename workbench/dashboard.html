@@ -1369,6 +1369,7 @@ function renderTaskCard(t){
     <div class="tcard-top">
       <div class="tcard-title">${esc(t.title)}</div>
       <div class="tcard-ops" onclick="event.stopPropagation()">
+        ${isClosed?`<button class="btn ghost sm" data-task-act="rollback" data-tid="${esc(t.id)}" title="退回上一步：已完成→进行中，已终止→待处理">↶ 回退</button>`:""}
         <button class="btn ghost sm" onclick="editTask('${t.id}')">编辑</button>
         <button class="btn sm" style="background:#fde8e8;color:#ef4444;padding:4px 8px" onclick="delTask('${t.id}')">删</button>
       </div>
@@ -1426,6 +1427,25 @@ async function taskUndoAuto(rid){
     await load();
   }catch(e){ alert("撤销失败："+e.message); }
 }
+/* 2026-12-02 需求方：事项卡「↶ 回退」——已完成→进行中、已终止→待处理。
+   进度日志保留，完成/终止时间清空，不删任何东西。 */
+async function rollbackTask(tid){
+  const t=(state.tasks||[]).find(x=>x.id===tid);
+  if(!t) return;
+  const to=(t.status==="已完成")?"进行中":(t.status==="已终止")?"待处理":"";
+  if(!to) return;
+  if(!confirm(`「${t.title}」从「${t.status}」退回「${to}」？\n`
+    +`· 进度日志全部保留，不删内容；完成/终止时间会清空。\n`
+    +`· 退回后停在${to}，等你手动推进。`)) return;
+  try{
+    const r=await fetch("/api/rollback",{method:"POST",headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({scope:"task",id:tid})});
+    const j=await r.json();
+    if(!j.ok) throw new Error(j.error||"回退失败");
+    showPendMsg(`事项已退回「${j.to}」。`);
+    await load();
+  }catch(e){ alert("回退失败："+e.message); }
+}
 async function taskToReq(tid){
   if(!confirm("把这条事项升级为正式需求？会带着项目、分工、进度日志新建一条需求，走追问 → 评审 → 派活。")) return;
   try{
@@ -1444,6 +1464,7 @@ document.addEventListener("click",e=>{
   const a=b.dataset.taskAct;
   if(a==="out") openTaskOutput(b.dataset.rid);
   else if(a==="undo") taskUndoAuto(b.dataset.rid);
+  else if(a==="rollback") rollbackTask(b.dataset.tid);
   else if(a==="toreq") taskToReq(b.dataset.tid);
   else if(a==="menu"){
     const host=b.closest?b.closest(".tcard"):null;
@@ -1483,7 +1504,7 @@ function renderTable(list, hidden, filterProject){
       <td>${esc(t.created_at||"—")}</td>
       <td>${esc(t.due||"—")}${!closed&&dl!==null?`<div class="mini${overdue?' overdue':''}" style="${overdue?'color:#E24B4A;font-weight:600':''}">${dueText(t.due)}</div>`:""}</td>
       <td>${esc(t.note||"")}</td>
-      <td><button class="btn ghost sm" onclick="quickProgress('${t.id}')">进度</button> <button class="btn ghost sm" onclick="editTask('${t.id}')">编辑</button> <button class="btn sm" style="background:#fde8e8;color:#ef4444" onclick="delTask('${t.id}')">删</button></td>
+      <td><button class="btn ghost sm" onclick="quickProgress('${t.id}')">进度</button> ${closed?`<button class="btn ghost sm" onclick="rollbackTask('${t.id}')" title="退回上一步">↶ 回退</button>`:""} <button class="btn ghost sm" onclick="editTask('${t.id}')">编辑</button> <button class="btn sm" style="background:#fde8e8;color:#ef4444" onclick="delTask('${t.id}')">删</button></td>
     </tr>`;}).join("")}</tbody></table></div>`;
 }
 
@@ -2392,9 +2413,11 @@ function doneCard(it){
       ${files.length?`<span>记录的文件：${files.length} 个</span>`:""}
     </div>
     <div class="done-ops">
+      <button class="btn sm ghost" data-done-act="rollback" data-id="${esc(it.id)}" title="退回上一个人力决策点，旧产物另存 _旧版">↶ 回退一步</button>
       <button class="btn sm ghost" data-done-act="title" data-id="${esc(it.id)}">✎ 改标题</button>
       ${isReq?`<button class="btn sm ghost" data-done-act="out" data-id="${esc(it.id)}">📂 查看产出</button>`:""}
       ${it.output_dir?`<button class="btn sm ghost" data-done-act="copy" data-path="${esc(String(it.output_dir))}">📋 复制目录路径</button>`:""}
+      ${it.has_old_version?`<span class="done-tag archived" title="旧产物已另存 _旧版">有旧版</span>`:""}
     </div>
     ${isReq?`<div class="done-out hide" id="doneOut_${esc(it.id)}"></div>`:""}
   </div>`;
@@ -2480,6 +2503,40 @@ async function loadDoneOutputs(id){
     box.dataset.loaded="1";
   }catch(e){ box.innerHTML='<div class="done-note">产出加载失败：'+esc(String(e.message||e))+'</div>'; }
 }
+/* 2026-12-02 需求方：已完成卡「↶ 回退一步」。
+   退回上一个人力决策点（待审/追问/待阅），不自动重跑；旧产物另存 _旧版。
+   确认框如实写清退到哪、哪些派生不会撤销。 */
+async function rollbackDone(id){
+  const it=allPendingItems.find(x=>x.id===id);
+  if(!it) return;
+  const kind=it.kind||"";
+  const target={req_dispatch:"待审队列（纪要分流卡）",req_ask:"追问队列",
+    req_review:"待审队列（需求评审卡）",approval:"待阅队列（产出批阅卡）",
+    lex_confirm:"追问队列"}[kind]||"待审队列";
+  const derived=[];
+  if((it.child_reqs||[]).length) derived.push(`派生子需求 ${it.child_reqs.length} 条`);
+  if((it.task_ids||[]).length) derived.push(`派生事项 ${it.task_ids.length} 条`);
+  if(it.auto_task_id) derived.push("自动登记的事项");
+  openNote({title:"↶ 回退一步",
+    hint:`「${doneTitle(it)}」将退回：${target}。\n`
+      +`· 状态回到人工决策点，停在那里等你推，不会自动重跑（不额外花积分）。\n`
+      +`· 已出的稿另存到产出目录的 _旧版/，原件不删；卡上会显示「有旧版」。\n`
+      +`· 本次操作会先备份再改，全程有审计日志。\n`
+      +(derived.length?`· 注意：${derived.join("、")}不会撤销，重新走一遍可能产生重复。\n`:"")
+      +`确认回退？`,
+    value:"",placeholder:"回退原因（选填，写进审计日志）",okText:"确认回退"},async val=>{
+    try{
+      const r=await fetch("/api/rollback",{method:"POST",headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({scope:"req",id,note:String(val||"").trim()})});
+      const j=await r.json();
+      if(!j.ok) throw new Error(j.error||("HTTP "+r.status));
+      await loadPending(true); await load();
+      showPendMsg(`已退回${j.to_page_label||target}。旧产物${j.moved&&j.moved.length?"已另存 _旧版/":"无需另存"}。`);
+      if(j.to_page) setTab(j.to_page);
+    }catch(e){ alert("回退失败："+e.message); }
+  });
+}
+
 /* 2026-11-11 需求方：已完成卡的标题要能再次修改（当时起名随手，事后找资料认不出）。
    只改显示名：不动 status / review / 产出，也不重跑分析。 */
 function editDoneTitle(id){
@@ -3625,6 +3682,7 @@ document.addEventListener("click",e=>{
   const doneActBtn=e.target.closest("#doneList [data-done-act]");
   if(doneActBtn){
     if(doneActBtn.dataset.doneAct==="title"){ editDoneTitle(doneActBtn.dataset.id||""); return; }
+    if(doneActBtn.dataset.doneAct==="rollback"){ rollbackDone(doneActBtn.dataset.id||""); return; }
     if(doneActBtn.dataset.doneAct==="out"){ loadDoneOutputs(doneActBtn.dataset.id||""); return; }
     if(doneActBtn.dataset.doneAct==="copy"){
       const p=doneActBtn.dataset.path||"";
