@@ -1207,8 +1207,22 @@ def process(path):
         return
     h = content_hash(content)
     state = _load_state()
-    # 没评审过的录音要「加进来」，不能被老的「处理过就跳过」指纹库拦掉
-    bypass_hash = bool(is_audio and dedup and dedup.get("action") == "new")
+    # 没评审过的录音要「加进来」，不能被老的「处理过就跳过」指纹库拦掉。
+    # 2026-12-02 修：若音频指纹已认出是历史录音，即使重发判定误报 new，
+    # 也不许绕开指纹库——否则重复建单 + 重复调 ASR 计费。
+    audio_known = False
+    if is_audio:
+        try:
+            import audio_dedup as _ad
+            afp = _ad.audio_fp(path)
+            if afp:
+                audio_known = any(
+                    afp in (r.get("audio_fps") or [])
+                    for r in (_ad.load_ledger().get("records") or {}).values())
+        except Exception:
+            pass
+    bypass_hash = bool(is_audio and dedup and dedup.get("action") == "new"
+                       and not audio_known)
     if h in state and not bypass_hash:
         log(f"内容已处理过（指纹命中 {state[h]}），跳过：{name}")
         move_done(path)

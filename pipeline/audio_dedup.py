@@ -23,6 +23,7 @@
 import os
 from identity import R  # 身份文案脱敏层
 import re
+import difflib
 import json
 import glob
 import time
@@ -113,6 +114,9 @@ def stem_key(name):
     s = re.sub(r"^\d{4}-\d{2}-\d{2}[_\s-]*(\d{6}[_\s-]*)?", "", s)
     s = re.sub(r"^(claw_[^_]+_)", "", s)
     s = re.sub(r"[_\s-]?(副本|copy|复件)\d*$", "", s, flags=re.I)
+    # 转发端（微信/飞书/录音 App）常在原名后加 HHMMSS 时间戳另存一份，
+    # 如「1201 证券部需求_185001.m4a」——剥掉后缀才能和原件认成同一份
+    s = re.sub(r"[_\s-]\d{6}$", "", s)
     s = re.sub(r"[\s_\-]+", "", s)
     return s.lower()
 
@@ -125,10 +129,28 @@ def shingles(text, k=12, step=29, cap=4000):
 
 
 def similarity(a, b):
-    sa, sb = shingles(a), shingles(b)
-    if not sa or not sb:
+    """正文相似度。
+
+    ASR 每次重跑会改分段/垫字，固定位置 shingle 会整段错位——实测同一份
+    录音两稿 only 0.02–0.19，远低于 0.85 阈值。改用 difflib 全序列比对：
+    quick_ratio 先 O(n) 排掉无关稿，再用 ratio 精算。
+    长度差一倍以上（material 片段 vs 转写全文）只比长文开头等长段。
+    """
+    na, nb = norm_text(a), norm_text(b)
+    if not na or not nb:
         return 0.0
-    return len(sa & sb) / float(min(len(sa), len(sb)))
+    if na == nb:
+        return 1.0
+    la, lb = len(na), len(nb)
+    if min(la, lb) * 2 < max(la, lb):
+        if la < lb:
+            nb = nb[:la]
+        else:
+            na = na[:lb]
+    sm = difflib.SequenceMatcher(None, na, nb, autojunk=False)
+    if sm.quick_ratio() < 0.7:
+        return 0.0
+    return sm.ratio()
 
 
 # ---------- 台账 ----------
@@ -513,6 +535,19 @@ def cached_transcript(path, cfg=None):
     return None
 
 
+def _find_audio(name):
+    """按来源文件名找音频原件，给台账回填音频指纹（改名副本只能靠它认）"""
+    base = os.path.basename(name or "")
+    if not base.lower().endswith(AUDIO_EXT):
+        return ""
+    for d in (DONE_DIR, os.path.join(BASE, "inbox"),
+              os.path.join(BASE, "inbox", "_待人工")):
+        p = os.path.join(d, base)
+        if os.path.isfile(p):
+            return p
+    return ""
+
+
 def link_session(name, text, req_id):
     """新会话建立后回写关联：下次同一份录音重发，就能实时查到它的评审状态。
 
@@ -544,6 +579,13 @@ def link_session(name, text, req_id):
             if not rec.get("text_fp") and text:
                 rec["text_fp"] = text_fp(text)
                 rec["text_len"] = len(norm_text(text))
+        # 2026-12-02 修：以前只写文本指纹，音频指纹库一直是空的，
+        # 同一录音换个文件名/加时间戳重发时三道匹配全落空 → 重复建单+重复计费
+        ap = _find_audio(name)
+        if ap:
+            afp = audio_fp(ap)
+            if afp:
+                _add(rec, "audio_fps", afp)
         src = {"type": "session", "req_id": req_id, "status": "analyzing",
                "at": _now(), "title": ""}
         if src not in rec["sources"]:
