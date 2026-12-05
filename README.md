@@ -1,6 +1,6 @@
 # ai-workbench-local
 
-本机运行的「智能工作台」**全量代码快照**。公开仓库。当前版本：`v2026.12.02-2244`（快照时间：2026-12-02 22:44）。
+本机运行的「智能工作台」**全量代码快照**。公开仓库。当前版本：`v2026.12.05-2310`（快照时间：2026-12-05 23:10）。
 
 > **第一次拿到这套仓库？** 先看 `docs/新人上手指南.md`：30 秒搞懂结构 → 建环境 → 填配置 → 改路径 → 起服务 → 日常怎么用。其余文档是深入阅读用。
 
@@ -42,7 +42,7 @@ ai-workbench-local/
 │   └── *.example.json           data / projects / tasks / pending_review 的空骨架
 └── pipeline/                  ② 需求流水线（生产目录：需求方专享\负责人需求）
     ├── demand_agent.py         核心：分析、追问、派单、批阅、核实、销卡
-    ├── watcher.py              心跳守护：扫 inbox、录音转写、调度执行（47823）
+    ├── watcher.py              心跳守护：扫 inbox 与素材入口、录音转写、调度执行（47823）
     ├── model_router.py         四角色模型路由：型号 / 密钥 / 关思考写法 / 运行时兜底
     ├── test_volc_asr.py 等    火山转写打桩测试（仓库快照在 tests/ 下）
     ├── exec_worker.py          独立执行进程（exec / review / redo 三模式）
@@ -132,5 +132,7 @@ python test_model_router.py --live          # 额外用真 key 给四角色各�
 **11-25 补记**：**跟干活的 agent 当面聊**——待阅卡新增「🗣 直接跟 agent 聊」按钮，原批阅四按钮（核实 / 只重做未通过 / 通过归档 / 批阅意见重做）全保留。`serve.py` 新增 `/api/agent_chat` / `open` / `submit`：用 `wt.exe -d <产出目录> powershell -NoExit` 在产出目录里开交互式 Codex CLI / Claude Code CLI 终端（没装 Windows Terminal 退到独立 PowerShell）；开聊前存全量文件快照，点「收新产出」只认本轮新增 / 真改过的文件，写回同一张待阅卡并显示徽标，**不改需求状态机**。`dashboard.html` 同步加按钮、浅色弹窗（选 agent / 看目录 / 复制上下文）与卡顶徽标。`workbench/test_agent_chat.py` 39 项回归（临时目录 + 打桩，不碰生产数据、不开真终端）。本次按仓库约定**补丁式同步**，保留工作台显示名「需求流水线」与 74 处 `data-page-node-id`，未整文件覆盖。
 
 **11-27 补记**：新增 `workbench/启动工作台看板.bat`（此前只在桌面、未入快照）。修复双击后浏览器先于服务打开导致 `ERR_CONNECTION_REFUSED`、必须手动刷新才出界面的问题：原脚本 `timeout /t 3` 固定等待常不够（`data.json` 加载偏慢），且给 `serve.py` 传 `--no-browser` 禁用了它自带的就绪等待；新脚本改为轮询 `/api/ping` 最多 40 秒，返回 200 才打开看板，超时给出排查提示。桌面生产脚本已同步修复；仓库版按惯例改用 `%~dp0` 相对定位、UTF-8 BOM + CRLF。
+
+**12-05 补记**：**素材入口可在设置页配置**（同机解耦）。原实现把「额外扫描目录」写死成 Claw 一个常量，想接别的系统只能改代码。现在 `watcher.py` 的 `EXTRA_INBOXES` 改为 `DEFAULT_EXTRA_INBOXES`（仅兜底），新增 `extra_inboxes()` 每轮心跳重读 `pipeline/config.json` 的 `extra_inboxes`，只返回「启用且目录真实存在」的入口，配过就严格按配置执行（停用/失效不扫，也不会偷偷回落默认）。`serve.py` 新增 `pipeline_inboxes_view()`，`/api/pipeline_config` 支持读写入口列表（去重、丢空路径、尾斜杠归一；**只在请求带 `inboxes` 时才覆盖**，保存其它设置不会清空入口）。`dashboard.html` 设置面板新增「素材入口」一节：启用勾选 / 别名 / 路径 / 删除 / 目录是否存在，窄屏折行无横向滚动。**注意：入口只解决「文件送到」**，目录仍是 `<入口>\<项目>\_原始\`，只认 txt/md/docx/pdf/图片/音视频；送进来的内容要本身是可读文本才有分析价值。
 
 > ✅ 火山转写已在 2026-11-10 用真 key 端到端跑通：`audio.data` 本地 base64 直传被接口接受（官方文档虽只列 `audio.url`），不需要 TOS / IAM AK-SK；2.26MB / 约 2.5 分钟会议 10.7 秒出稿。key 必须是豆包语音新版控制台的 **UUID**，火山方舟的 `ark-` key 会报 `401 Invalid X-Api-Key`。详见 `docs/架构说明.md`。

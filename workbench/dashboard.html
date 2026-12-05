@@ -615,6 +615,17 @@ tr.task-flash td{background:#eaf2ff!important}
 .skey-no{color:#9ca3af;}
 .sstep{font-size:13px;font-weight:600;color:#1f2937;margin:14px 0 6px;padding:5px 10px;background:#eef2ff;border-left:3px solid #6366f1;border-radius:6px;}
 .sstep-desc{font-weight:400;font-size:11px;color:#6b7280;margin-left:8px;}
+/* 2026-12-05 素材入口：一行一条，窄屏自动折行，不撑出横向滚动条 */
+.inbox-rows{display:flex;flex-direction:column;gap:8px;}
+.inbox-row{display:flex;flex-wrap:wrap;gap:6px 8px;align-items:center;min-width:0;
+  border:1px solid var(--border);border-radius:10px;padding:8px 10px;background:#fafbfc;}
+.inbox-row>*{min-width:0;}
+.inbox-row input[type=text],.inbox-row input:not([type]){flex:1 1 240px;min-width:0;font-size:12px;
+  padding:5px 7px;border:1px solid var(--border);border-radius:7px;background:#fff;}
+.inbox-row input[data-k="label"]{flex:0 1 150px;}
+.inbox-on{display:inline-flex;align-items:center;gap:5px;font-size:12px;color:#1f2937;flex:none;}
+.inbox-on input{width:auto!important;}
+.inbox-state{font-size:11px;flex:1 1 100%;}
 </style>
 </head>
 <body data-page-node-id="h9TgLFsjt2DtbZLHxsD08D">
@@ -1671,7 +1682,50 @@ function renderSettings(){
   h+='<div class="sstep">其他 · 飞书通知</div><div class="sgrid"><div class="scard"><label>飞书 app_secret</label>';
   const fst=(c.keys||{})["feishu_app_secret"]||{};
   h+=`<div class="skey">${keyStatus("feishu_app_secret")}</div><input id="set_key_feishu_app_secret" type="password" placeholder="${fst.set?"留空保持不变":"填入新密钥"}" autocomplete="new-password"></div></div>`;
+  // 2026-12-05 素材入口：同机解耦，另挂一个「微信转发记录」目录，不必再挤进 Claw
+  h+='<div class="sstep">素材入口 · 谁把文件送进流水线<span class="sstep-desc">同机上的其它入口（如收到微信转发记录的工作台）。目录下按「项目\\_原始\\」放 txt / md / docx / pdf / 图片 / 音视频，心跳下一轮自动抓走分析。Claw 是默认入口，删掉它「微信直发」就不进流水线了；停用=不扫。</span></div>';
+  h+='<div class="sstep-note" style="font-size:11px;color:#6b7280;margin:0 0 8px">路径只填到「inbox 根目录」，别填到 _原始 那一层。保存后心跳每轮重读，无需重启。</div>';
+  h+='<div class="inbox-rows" id="setInboxRows"></div>';
+  h+='<div style="margin-top:8px"><button class="btn ghost sm" id="setInboxAdd">+ 添加入口</button></div>';
   document.getElementById("settingsBody").innerHTML=h;
+  renderInboxRows();
+  const addBtn=document.getElementById("setInboxAdd");
+  if(addBtn) addBtn.onclick=()=>{
+    setCfg.inboxes=collectInboxes().concat([{path:"",label:"",enabled:true,exists:false}]);
+    renderInboxRows();
+  };
+}
+function renderInboxRows(){
+  const box=document.getElementById("setInboxRows"); if(!box) return;
+  const arr=(setCfg&&setCfg.inboxes)||[];
+  if(!arr.length){
+    box.innerHTML='<div class="hint" style="color:#b45309">当前没有任何额外入口，只靠本地 inbox 和录音投递收件。</div>';
+    box.onclick=null; return;
+  }
+  box.innerHTML=arr.map((it,i)=>{
+    const ok=it.exists?'<span class="skey-ok">✓ 目录存在</span>'
+                      :'<span class="skey-no">目录还不存在（保存后需自行创建；不存在时心跳不会扫）</span>';
+    return `<div class="inbox-row" data-i="${i}">
+      <label class="inbox-on"><input type="checkbox" data-k="enabled" ${it.enabled!==false?"checked":""}> 启用</label>
+      <input data-k="label" value="${esc(it.label||"")}" placeholder="别名，如 工作台转发">
+      <input data-k="path" value="${esc(it.path||"")}" placeholder="D:\\某\\素材目录">
+      <button class="btn ghost sm" data-del="${i}">删除</button>
+      <div class="inbox-state">${ok}</div>
+    </div>`;
+  }).join("");
+  box.onclick=e=>{
+    const b=e.target.closest("[data-del]"); if(!b) return;
+    const i=Number(b.getAttribute("data-del"));
+    setCfg.inboxes=collectInboxes().filter((_,k)=>k!==i);
+    renderInboxRows();
+  };
+}
+function collectInboxes(){
+  return [...document.querySelectorAll("#setInboxRows .inbox-row")].map(row=>({
+    enabled: row.querySelector('[data-k="enabled"]').checked,
+    label: (row.querySelector('[data-k="label"]').value||"").trim(),
+    path: (row.querySelector('[data-k="path"]').value||"").trim()
+  })).filter(x=>x.path);
 }
 function saveSettings(){
   const c=setCfg; if(!c) return;
@@ -1688,6 +1742,8 @@ function saveSettings(){
   for(const step of SET_STEPS){
     body.model_roles[step.role]={platform:setVal("set_plat_"+step.role), model:setVal("set_model_"+step.role)};
   }
+  // 2026-12-05 素材入口：整表提交（含未填路径的新行会被过滤掉）
+  body.inboxes=collectInboxes();
   const msg=document.getElementById("settingsMsg");
   msg.style.color="#6b7280"; msg.textContent="保存中…";
   fetch("/api/pipeline_config",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)})

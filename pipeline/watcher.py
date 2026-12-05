@@ -63,8 +63,11 @@ OB_TRANSCRIPT = os.path.join(OB_ROOT, "录音转写")
 # 手机端通道：手机 Obsidian 写到这里 → 百度同步回本机 → watcher 自动搬进 inbox
 OB_WAIT = os.path.join(OB_ROOT, "待入库")
 
-# 额外扫描目录：助理（Claw）产出的文件落在这里，也纳入流水线
-EXTRA_INBOXES = [r"D:\WorkBuddy\Claw\inbox"]
+# 额外扫描目录（素材入口）：默认是助理（Claw）落盘目录。
+# 2026-12-05 需求方：要解耦——同一台机器上再挂一个「微信/工作台转发记录」入口，
+# 路径在「工作台 ⚙ 设置 → 素材入口」配置，落进 config.json 的 extra_inboxes。
+# 心跳每轮重读配置，改完即生效，不用重启；下面这个常量只是「没配置过」时的兜底。
+DEFAULT_EXTRA_INBOXES = [r"D:\WorkBuddy\Claw\inbox"]
 
 # 录音投递通道（2026-11-05 新增）：桌面「录音投递.bat」打开的就是这个文件夹，
 # 手机/录音笔传上来的录音直接丢这里，心跳自动搬进 inbox 走转写分析
@@ -96,6 +99,49 @@ STATE = os.path.join(BASE, "processed_hashes.json")
 # 显示「模型」字段用，读不到配置就如实写「未配置」，不抛错打断写报告。
 # 注：token.youtaihua.com 中转两把 key 均已欠费（insufficient_balance），2026-10-30 实测
 _API_CFG = os.path.join(BASE, "config.json")
+
+
+def extra_inboxes():
+    """素材入口清单：[{path, label, enabled}]，每轮心跳重读配置。
+
+    优先级：config.json 的 extra_inboxes > DEFAULT_EXTRA_INBOXES。
+    配置项支持两种写法：字符串（路径，别名默认 claw）或对象 {path,label,enabled}。
+    - 没配置过 → 用默认 Claw（目录不存在就跳过，保持老行为）
+    - 配置过 → 严格按配置来，停用的不扫、路径失效的不扫，也不偷偷把 Claw 加回来
+      （否则设置页里根本关不掉）
+    """
+    try:
+        with open(_API_CFG, encoding="utf-8") as f:
+            cfg = json.load(f)
+    except Exception:
+        cfg = {}
+    raw = cfg.get("extra_inboxes")
+    items = []
+    if raw is None:
+        items = [{"path": d, "label": "claw", "enabled": True}
+                 for d in DEFAULT_EXTRA_INBOXES]
+    else:
+        for it in (raw if isinstance(raw, list) else []):
+            if isinstance(it, str):
+                it = {"path": it}
+            if not isinstance(it, dict):
+                continue
+            p = str(it.get("path") or "").strip().strip('"')
+            if not p:
+                continue
+            items.append({"path": p,
+                          "label": str(it.get("label") or "外部入口").strip() or "外部入口",
+                          "enabled": bool(it.get("enabled", True))})
+    out = []
+    for it in items:
+        if not it["enabled"]:
+            continue
+        try:
+            if os.path.isdir(it["path"]):
+                out.append(it)
+        except Exception:
+            continue
+    return out
 
 
 def load_model_config():
@@ -854,9 +900,9 @@ def detect_origin(path):
     try:
         if p.startswith(os.path.abspath(OB_WAIT).lower()):
             return "ob"
-        for d in EXTRA_INBOXES:
-            if p.startswith(os.path.abspath(d).lower()):
-                return "claw"
+        for d in extra_inboxes():
+            if p.startswith(os.path.abspath(d["path"]).lower()):
+                return d["label"] or "claw"
     except Exception:
         pass
     return "inbox"
@@ -1380,7 +1426,8 @@ def pull_from_extra():
     项目根目录下的 00_/02_/05_/06_ 等分析产出、政策文件、附件、往来记录一律不碰。
     同一主题的整理版 + 原文会合并成一份入库，避免重复登记。
     """
-    for src_dir in EXTRA_INBOXES:
+    for item in extra_inboxes():
+        src_dir = item["path"]
         if not os.path.isdir(src_dir):
             continue
         for proj in sorted(os.listdir(src_dir)):

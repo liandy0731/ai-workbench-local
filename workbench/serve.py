@@ -403,6 +403,33 @@ def save_pipeline_config(cfg):
     os.replace(tmp, PIPE_CFG)
 
 
+def pipeline_inboxes_view(cfg):
+    """素材入口（2026-12-05 需求方：同机解耦，另挂一个微信转发记录入口）。
+
+    口径与 watcher.extra_inboxes() 一致：config 里没配过就回显默认 Claw；
+    配过就严格按配置回显（停用的也显示出来，否则页面上关掉就再也看不见了）。
+    exists 只做提示，不阻止保存——常见做法是先填路径、再让工作台去建目录。
+    """
+    raw = cfg.get("extra_inboxes")
+    if raw is None:
+        raw = [{"path": r"D:\WorkBuddy\Claw\inbox", "label": "claw",
+                "enabled": True}]
+    out = []
+    for it in (raw if isinstance(raw, list) else []):
+        if isinstance(it, str):
+            it = {"path": it}
+        if not isinstance(it, dict):
+            continue
+        p = str(it.get("path") or "").strip()
+        if not p:
+            continue
+        out.append({"path": p,
+                    "label": str(it.get("label") or "外部入口") or "外部入口",
+                    "enabled": bool(it.get("enabled", True)),
+                    "exists": os.path.isdir(p)})
+    return out
+
+
 def pipeline_config_view(cfg):
     """给前端的安全视图：key 打码，端点与角色明文。"""
     keys = {}
@@ -419,6 +446,7 @@ def pipeline_config_view(cfg):
         "keys": keys,
         "platforms": PIPE_PLATFORMS,
         "asr_options": PIPE_ASR,
+        "inboxes": pipeline_inboxes_view(cfg),
     }
 
 
@@ -2323,6 +2351,30 @@ class Handler(SimpleHTTPRequestHandler):
                         mr.setdefault(r, {})["platform"] = plat
                     if model:
                         mr.setdefault(r, {})["model"] = model
+                # 5) 素材入口（2026-12-05）：只在 body 带 inboxes 时才覆盖，
+                #    其他设置保存不会把入口列表顺手清空。
+                if "inboxes" in body:
+                    arr = body.get("inboxes")
+                    if not isinstance(arr, list):
+                        raise ValueError("inboxes 必须是数组")
+                    clean, seen = [], set()
+                    for it in arr:
+                        if not isinstance(it, dict):
+                            continue
+                        p = str(it.get("path") or "").strip().strip('"')
+                        if not p:
+                            continue
+                        p = p.rstrip("\\/")  # 同一目录别出现尾斜杠两种写法
+                        if not p:
+                            continue
+                        if p.lower() in seen:
+                            continue
+                        seen.add(p.lower())
+                        clean.append({"path": p,
+                                      "label": (str(it.get("label") or "外部入口").strip()
+                                                or "外部入口")[:20],
+                                      "enabled": bool(it.get("enabled", True))})
+                    cfg["extra_inboxes"] = clean
                 save_pipeline_config(cfg)
                 self._send_json({"ok": True,
                                  "msg": "已保存，心跳每轮自动重读配置，即刻生效",
