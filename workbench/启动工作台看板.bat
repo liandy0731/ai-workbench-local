@@ -7,8 +7,11 @@ rem a manual refresh worked only because the server had finished starting by the
 rem serve.py has its own readiness wait, but --no-browser disables it, so this
 rem launcher polls the ping endpoint itself (up to 40s) and opens the page only once ready.
 rem Machine-specific PYW path; see docs/路径配置说明.md if cloning elsewhere.
+rem 2026-12-05: use the same dedicated venv as the watcher. The shared
+rem versions\3.13.12 env lost requests on 11-16, so /api/req_output
+rem (lazy import of demand_agent) returned 400 "No module named 'requests'".
 cd /d "%~dp0"
-set "PYW=C:\Users\10011\.workbuddy\binaries\python\versions\3.13.12\pythonw.exe"
+set "PYW=C:\Users\10011\.workbuddy\binaries\python\envs\chaoge-watcher\Scripts\pythonw.exe"
 
 echo.
 echo ==========================================
