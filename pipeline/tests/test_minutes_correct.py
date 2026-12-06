@@ -136,9 +136,88 @@ def run():
             pass
         print("PASS 非法规则被拒")
 
+        run_ob_sync()
+
         print("\nALL PASS")
     finally:
         serve.PENDING, serve.BASE = old_pending, old_base
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def run_ob_sync():
+    """2026-12-06 需求方选 A：纠错同步回写 OB 录音转写存档。
+    覆盖三种情况：同版整份同步、异版只按词替换、OB 缺文件跳过；外加退回还原。"""
+    tmp = tempfile.mkdtemp(prefix="ob-sync-test-")
+    old_pending, old_ob = serve.PENDING, serve.OB_TRANSCRIPT_DIR
+    try:
+        out = os.path.join(tmp, "output")
+        ob_dir = os.path.join(tmp, "ob")
+        os.makedirs(out)
+        os.makedirs(ob_dir)
+        rid = "REQ-TEST-OB-000000"
+        tra_p = os.path.join(out, "_原始素材.md")
+        tra = ("# REQ-TEST 原始素材（逐条全文，未经改写）\n\n来源：测试录音.m4a\n\n---\n\n"
+               "[00:01] 说话人1：峰哥说预算五个亿，S平台先上。\n")
+        open(tra_p, "w", encoding="utf-8").write(tra)
+        min_p = os.path.join(out, "测试_会议纪要.md")
+        open(min_p, "w", encoding="utf-8").write("# 纪要\n\n峰哥说预算五个亿。\n")
+        ob_p = os.path.join(ob_dir, "测试录音.md")
+        ob0 = ("---\ndate: 2026-12-01 10:00\nsource: 测试录音.m4a\ntype: 录音转写\n---\n\n"
+               "[00:01] 说话人1：峰哥说预算五个亿，S平台先上。\n")
+        open(ob_p, "w", encoding="utf-8").write(ob0)
+
+        session = {"id": rid, "output_dir": out, "status": "dispatch_pending"}
+        serve._pipeline = lambda: types.SimpleNamespace(
+            _load=lambda r: dict(session), _save=lambda s: None, OUTPUT_JUNK_DIRS=set())
+        serve.PENDING = os.path.join(tmp, "pending.json")
+        with open(serve.PENDING, "w", encoding="utf-8") as f:
+            json.dump({"items": []}, f)
+        serve.OB_TRANSCRIPT_DIR = ob_dir
+
+        # 1) 同版：弄错版式就得整份同步，与工作台看到的一字不差
+        ap = serve.correct_apply(rid, [("峰哥", "丰哥"), ("S平台", "MES 平台")],
+                                 {"minutes": True, "transcript": True, "cards": False})
+        assert ap["ok"], ap
+        assert ap["ob"].get("mode") == "整份同步", ap["ob"]
+        obt = open(ob_p, encoding="utf-8").read()
+        assert obt.startswith("---\n"), "frontmatter 没保住"
+        assert "date: 2026-12-01 10:00" in obt and "type: 录音转写" in obt
+        assert "corrected_req: " + rid in obt, "没留修正痕迹"
+        assert "丰哥说预算五个亿" in obt and "MES 平台先上" in obt, obt
+        assert "峰哥" not in obt, "OB 里还留着错词"
+        print("PASS OB 同版：正文整份同步，frontmatter 保留并留修正记录")
+
+        # 2) 退回：OB 一并还原
+        ud = serve.correct_undo(rid, ap["backup"])
+        assert "OB 转写" in ud["restored"], ud
+        assert open(ob_p, encoding="utf-8").read() == ob0, "OB 没还原"
+        print("PASS 退回：OB 转写与纪要/转写一起还原")
+
+        # 3) 异版（早期旧引擎稿）：只按词替换，不能整份覆盖把细粒度稿降级
+        open(tra_p, "w", encoding="utf-8").write(tra)
+        ob2 = ("---\ndate: 2026-12-01 10:00\nsource: 测试录音.m4a\n---\n\n"
+               "[00:01] 说话人0：峰哥说预算五个亿。\n[00:03] 说话人1：S平台先上。\n"
+               "[00:05] 说话人0：先做预算表。\n[00:07] 说话人1：好。\n[00:09] 说话人0：下周过会。\n")
+        open(ob_p, "w", encoding="utf-8").write(ob2)
+        ap2 = serve.correct_apply(rid, [("峰哥", "丰哥")],
+                                  {"minutes": False, "transcript": True, "cards": False})
+        assert ap2["ob"].get("mode") == "按词替换", ap2["ob"]
+        t2 = open(ob_p, encoding="utf-8").read()
+        assert "说话人0" in t2 and "先做预算表" in t2, "异版被整份覆盖了"
+        assert "丰哥说预算五个亿" in t2 and "峰哥" not in t2
+        print("PASS OB 异版：只按词替换，原稿版式没被降级")
+
+        # 4) OB 里没有同名稿：跳过同步，主流程照常
+        serve.OB_TRANSCRIPT_DIR = os.path.join(tmp, "ob_empty")
+        os.makedirs(serve.OB_TRANSCRIPT_DIR)
+        ap3 = serve.correct_apply(rid, [("丰哥", "峰哥")],
+                                  {"minutes": False, "transcript": True, "cards": False})
+        assert ap3["ok"] and ap3["ob"].get("skipped"), ap3.get("ob")
+        assert "OB 未同步" in ap3["msg"], ap3["msg"]
+        assert "峰哥" in open(tra_p, encoding="utf-8").read()
+        print("PASS OB 缺文件：跳过同步并提示，转写照常改完")
+    finally:
+        serve.PENDING, serve.OB_TRANSCRIPT_DIR = old_pending, old_ob
         shutil.rmtree(tmp, ignore_errors=True)
 
 

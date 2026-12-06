@@ -5,7 +5,7 @@
 用法：python test_redo_queue.py
 """
 import io
-from identity import R  # 身份文案脱敏层
+from identity import R  # 身份文案脱敏层（真名从本地 config.json 读）
 import json
 import os
 import shutil

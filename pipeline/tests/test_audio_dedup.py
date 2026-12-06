@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """录音重发去重回归单测（隔离临时目录，不碰真实台账）"""
 import os
-from identity import R  # 身份文案脱敏层
+from identity import R  # 身份文案脱敏层（真名从本地 config.json 读）
 import json
 import shutil
 import tempfile

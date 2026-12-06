@@ -8,7 +8,7 @@
 用法：python test_ask_refine.py
 """
 import base64
-from identity import R  # 身份文案脱敏层
+from identity import R  # 身份文案脱敏层（真名从本地 config.json 读）
 import json
 import os
 import re

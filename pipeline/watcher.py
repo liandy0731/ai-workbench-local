@@ -77,7 +77,9 @@ RECORDER_INBOX = os.path.join(BASE, "录音投递")
 # 病根：飞书侧把语音下到这个 Temp 目录就停了，watcher 四个入口都扫不到。
 # 11-11 / 11-13 / 11-16 每次都是 AI 会话手动 cp 才进的流水线，今天没人 cp 就卡了 3 小时。
 # 现在由心跳自己接管：只收「启用后新增」的音频，首次运行把现存文件记为已看过，不翻旧账。
-FEISHU_MEDIA_DIR = r"C:\Users\10011\AppData\Local\Temp\feishu-media"
+_FEISHU_TEMP = (os.environ.get("TEMP") or os.environ.get("TMP")
+                or os.path.join(os.path.expanduser("~"), "AppData", "Local", "Temp"))
+FEISHU_MEDIA_DIR = os.path.join(_FEISHU_TEMP, "feishu-media")
 FEISHU_MEDIA_LEDGER = os.path.join(BASE, "飞书缓存_已接管.json")
 FEISHU_MEDIA_MAX_AGE_HOURS = 24  # 超过一天没被接管的不碰（避免把飞书陈年缓存翻出来重投）
 

@@ -5,7 +5,7 @@
 用法：python test_workbench_tabs.py
 """
 import json
-from identity import R  # 身份文案脱敏层
+from identity import R  # 身份文案脱敏层（真名从本地 config.json 读）
 import os
 import re
 import subprocess

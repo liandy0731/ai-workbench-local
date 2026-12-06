@@ -5,7 +5,7 @@
 一律用临时目录，绝不碰生产 data.json、pending_review.json 和执行产出目录。
 """
 import io
-from identity import R  # 身份文案脱敏层
+from identity import R  # 身份文案脱敏层（真名从本地 config.json 读）
 import json
 import os
 import shutil
@@ -499,6 +499,16 @@ for needle, label in [
     ('data-act="dispatch_submit"', "分流卡有确认分流按钮"),
     ('data-act="disp_view"', "分流卡能当场看纪要全文"),
     ('data-act="disp_all"', "分流卡有批量定去向"),
+    ('#pendList .pend-ops button, #pendList .disp-bar button',
+     "批量/看全文按钮不被 pend-ops 选择器挡掉（2026-11-18 哑按钮回归）"),
+    ('id="minutesOverlay"', "看纪要全文有独立弹窗（不再塞卡片底部）"),
+    ("function openMinutes", "全文弹窗走 fetch + mdRender 渲染"),
+    ('openMinutes(id,', "分流卡看全文改调弹窗"),
+    ('id="mDownloadMd"', "全文弹窗有下载 Markdown 按钮"),
+    ('id="mDownloadPdf"', "全文弹窗有下载 PDF 按钮"),
+    ('/api/req_output_pdf', "前端有 PDF 下载接口"),
+    ('_minutesText.replace(/^#\\s+[^\\r\\n]*/', "弹窗正文 H1 兜底对齐卡片标题（历史不同步也能对）"),
+    ('j.minutes_synced', "改标题后提示纪要正文是否同步"),
     ("minmax(min(300px,100%),1fr)", "分流条目网格不撑破容器"),
     ("minmax(min(340px,100%),1fr)", "事项卡舒适档 340px 封顶（宽屏不再 5 列）"),
     ("body.tight .tgrid", "紧凑档可切回 260px 多列"),
@@ -531,6 +541,8 @@ for needle, label in [
     ok(needle in h, label)
 ok("overflow-x:hidden" in h and "overflow-wrap:anywhere" in h,
    "看板保留禁横向滚动与长文本换行规则")
+ok('class="disp-out hide"' not in h,
+   R("纪要全文不再内联塞在分流卡底部（2026-11-18 [[owner]]反馈找不到）"))
 _new_css = h[h.find("/* 2026-11-11 C2 打通"):h.find("</style>")]
 ok("#000" not in _new_css and "#111" not in _new_css
    and "color:#fff" not in _new_css,
@@ -545,6 +557,10 @@ for needle, label in [
     ("dispatch_pending", "出纪要/等分流用标记挡住需求分析"),
     ("def handle_intake", "工作台保留重试出纪要接口"),
     ("def handle_task_to_req", "工作台有事项升级接口"),
+    ("def md_to_print_html", "服务端有 Markdown 转打印 HTML"),
+    ("def build_minutes_pdf", "服务端有 Edge 无头生成 PDF"),
+    ("def _sync_minutes_title", "改标题同步纪要正文 H1"),
+    ('"minutes_synced"', "标题同步结果回前端"),
 ]:
     ok(needle in src or needle in sv, label)
 
@@ -575,6 +591,7 @@ eq(full.indexOf('data-act="dispatch_submit"')>0,"有确认分流按钮");
 eq(full.indexOf('data-act="disp_view"')>0,"能当场看纪要全文");
 eq(empty.indexOf("disp-item")<0,"没有条目时不渲染空列表");
 eq(empty.indexOf('data-act="dispatch_submit"')>0,"没有条目也能整份归档");
+eq(full.indexOf('data-act="edittitle"')>0,"分流卡标题可就地改");
 console.log("DISPATCH_CARD_OK");
 """ % _js[_a:_b]
 _p = os.path.join(TMP, "_disp_probe.js")
@@ -723,6 +740,18 @@ eq(r2.body.indexOf("out-guide-path")>0 && r2.body.indexOf("/preview.html")<0,
   "Word 主文档给本地路径，不出死链");
 var r3=buildOutHtml({ok:true,files:[F("a.py","tech",{preview:false})],guide:{}},{},"R3");
 eq(r3.body.indexOf("a.py")>0,"没挑出必读时全清单兜底不丢文件");
+var j4={ok:true,files:[F("报告/A 可行性评估.md","read")],
+  guide:{total:1,read:1,must_read:"报告/A 可行性评估.md"},
+  agent_trace:[{key:"reviewer",name:"④ 产出自检",role:"评审员",
+    verdict:"第 3 轮仍卡在 1 份未达标，已转人工处理",
+    basis:["逐份判定：通过 0 份 / 未通过 1 份",
+           "主文档《报告/A 可行性评估.md》：未通过；依据：正文截断"],
+    items:[{name:"报告/A 可行性评估.md",pass:false,issues:["正文截断"]}]}]};
+var r4=buildOutHtml(j4,{},"R4");
+eq(r4.body.indexOf("agent-trace")>0,"结果页渲染各 agent 关口折叠区");
+eq(r4.body.indexOf("第 3 轮仍卡在 1 份未达标")>0,"自检判定结果直接写在摘要里");
+eq(r4.body.indexOf("正文截断")>0,"自检依据（逐份 issues）可查");
+eq(r4.body.indexOf("agent-role")>0,"关口角色名可见");
 console.log("OUT_HTML_OK");
 """ % _js[_a5:_b5]
 _p4 = os.path.join(TMP, "_out_probe.js")
@@ -731,6 +760,45 @@ _r4 = _sp.run(["node", _p4], capture_output=True, text=True, encoding="utf-8")
 ok(_r4.returncode == 0 and "OUT_HTML_OK" in (_r4.stdout or ""),
    "产出清单 node 渲染实测通过（主文档独占绿框 / 导读降级 / 其余折叠）"
    + (("｜" + (_r4.stderr or "").strip()) if _r4.returncode else ""))
+
+print("=== 12. 技术附件不抢必读位 + 各 agent 关口留痕（2026-11-22）===")
+_rid = "REQ-20991122-000001"
+_od = os.path.join(TMP, "out_many")
+os.makedirs(os.path.join(_od, "报告"), exist_ok=True)
+os.makedirs(os.path.join(_od, "技术附件"), exist_ok=True)
+open(os.path.join(_od, "★先看我_一页纸验收导读.md"), "w", encoding="utf-8").write("# 导读")
+open(os.path.join(_od, "报告", "投标Agent方案.md"), "w", encoding="utf-8").write("# 方案正文")
+for _i in range(47):
+    open(os.path.join(_od, "技术附件", "f%02d.py" % _i), "w", encoding="utf-8").write("pass")
+_s = {"id": _rid, "status": "待批阅", "title": "测试", "output_dir": _od,
+      "output_files": ["报告/投标Agent方案.md"],
+      "draft": {"交付物": "Word 方案", "验收标准": "正文完整、来源可核"},
+      "ask_history": [{"round": 1, "questions": ["要什么？"], "answer": "完整方案"}],
+      "executor": "codex", "self_review_round": 3,
+      "review_issues_log": ["上轮正文截断"],
+      "artifact_review": [
+          {"name": "报告/投标Agent方案.md", "pass": False, "issues": ["正文截断"]},
+          {"name": "★先看我_一页纸验收导读.md", "pass": True, "issues": []}],
+      "verify_log": [{"q": "出处在哪？", "a": "见正文"}]}
+os.makedirs(SESS, exist_ok=True)
+json.dump(_s, open(os.path.join(SESS, _rid + ".json"), "w", encoding="utf-8"),
+          ensure_ascii=False)
+_j = serve.read_req_output(_rid)
+ok(_j["guide"]["must_read"] == "报告/投标Agent方案.md",
+   "47 个技术附件在前也不让导读抢必读位")
+ok(any(x["name"] == "报告/投标Agent方案.md" and x["bucket"] == "read"
+       for x in _j["files"]), "主报告没被 50 条封顶挤掉")
+ok(len(_j["files"]) == 49, "清单仍按 50 条封顶（2 人读 + 47 技术附件）")
+ok(not any(x["name"].startswith("技术附件") and x["bucket"] == "read"
+           for x in _j["files"]), "技术附件仍归 tech 档")
+_at = _j["agent_trace"]
+ok([x["key"] for x in _at] == ["analyst", "executor", "reviewer", "verifier"],
+   "只展示真留痕的关口，没跑过的不编")
+_rv = next(x for x in _at if x["key"] == "reviewer")
+ok("第 3 轮" in _rv["verdict"] and "1 份未达标" in _rv["verdict"],
+   "自检判定结果写明轮次与未达标份数")
+ok(any("正文截断" in b for b in _rv["basis"]), "自检依据带具体问题")
+ok(_rv["items"][0]["name"] == "报告/投标Agent方案.md", "主文档判定的证据排最前")
 
 shutil.rmtree(TMP, ignore_errors=True)
 print("\n全部通过：%d 项" % PASS[0])

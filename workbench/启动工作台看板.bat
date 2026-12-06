@@ -11,7 +11,7 @@ rem 2026-12-05: use the same dedicated venv as the watcher. The shared
 rem versions\3.13.12 env lost requests on 11-16, so /api/req_output
 rem (lazy import of demand_agent) returned 400 "No module named 'requests'".
 cd /d "%~dp0"
-set "PYW=C:\Users\10011\.workbuddy\binaries\python\envs\chaoge-watcher\Scripts\pythonw.exe"
+set "PYW=%USERPROFILE%\.workbuddy\binaries\python\envs\pipeline-watcher\Scripts\pythonw.exe"
 
 echo.
 echo ==========================================

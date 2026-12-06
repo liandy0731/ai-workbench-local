@@ -11,7 +11,7 @@
 用法：python test_model_router.py [--live]
 """
 import io
-from identity import R  # 身份文案脱敏层
+from identity import R  # 身份文案脱敏层（真名从本地 config.json 读）
 import json
 import os
 import sys

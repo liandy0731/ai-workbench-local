@@ -156,8 +156,8 @@ ok("OUTPUT_JUNK_DIRS" in da_src and "node_modules" in da_src,
    "demand_agent 定义垃圾目录集合")
 ok("if d not in OUTPUT_JUNK_DIRS and not d.startswith" in da_src,
    "自检收集跳过 node_modules/.git 等（并排除 _审阅版 这类内部目录）")
-ok('if len(files) >= 50:' in srv and '"truncated": truncated' in srv,
-   "产出清单封顶 50 条并带 truncated 标记")
+ok('room = 50 - len(picked)' in srv and '"truncated": truncated' in srv,
+   "产出清单按人读优先封顶 50 条并带 truncated 标记")
 ok("d not in da.OUTPUT_JUNK_DIRS" in srv, "产出清单同款垃圾目录过滤")
 ok("清单只列前 50 个" in html, "前端提示清单封顶")
 

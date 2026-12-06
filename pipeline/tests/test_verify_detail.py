@@ -5,7 +5,7 @@
 重做带上核实口径、三条通道入口都在位。全程临时目录 + mock 模型，不碰真实数据。
 """
 import io
-from identity import R  # 身份文案脱敏层
+from identity import R  # 身份文案脱敏层（真名从本地 config.json 读）
 import json
 import os
 import sys

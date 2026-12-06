@@ -1,6 +1,6 @@
 # ai-workbench-local
 
-本机运行的「智能工作台」**全量代码快照**。公开仓库。当前版本：`v2026.12.05-2310`（快照时间：2026-12-05 23:10）。
+本机运行的「智能工作台」**全量代码快照**。公开仓库。当前版本：`v2026.12.06-2310`（快照时间：2026-12-06 23:10）。
 
 > **第一次拿到这套仓库？** 先看 `docs/新人上手指南.md`：30 秒搞懂结构 → 建环境 → 填配置 → 改路径 → 起服务 → 日常怎么用。其余文档是深入阅读用。
 
@@ -48,9 +48,10 @@ ai-workbench-local/
     ├── exec_worker.py          独立执行进程（exec / review / redo 三模式）
     ├── feishu_link.py          飞书长连接通道
     ├── material_*.py / meeting_minutes.py / audio_dedup.py 等  素材处理
+    ├── sync_ob_transcript.py   历史纠错补同步回 Obsidian 转写存档（默认干跑，--apply 才写）
     ├── 启动心跳.bat             一键起 watcher
     ├── config.example.json     → 复制成 config.json，填自己的密钥
-    └── tests/                  26 套回归测试（脚本式断言，含 test_audio_dedup_regression.py 录音去重、test_minutes_intake_spec.py 纪要规格注入、test_rollback.py 回退一步、test_minutes_correct.py 纪要纠错）
+    └── tests/                  27 套回归测试（脚本式断言，含 test_audio_dedup_regression.py 录音去重、test_minutes_intake_spec.py 纪要规格注入、test_rollback.py 回退一步、test_minutes_correct.py 纪要纠错与 OB 同步）
 ```
 
 ## 仓库里没有什么，为什么
@@ -66,9 +67,9 @@ ai-workbench-local/
 
 1. **建独立 venv 装依赖**（不要装进共用的内置 Python）：
    ```bash
-   python -m venv C:\Users\<你>\.workbuddy\binaries\python\envs\chaoge-watcher
-   ...\envs\chaoge-watcher\Scripts\python.exe -m pip install -r requirements.txt
-   ...\envs\chaoge-watcher\Scripts\python.exe -c "import watcher, demand_agent, feishu_link, model_router"
+   python -m venv C:\Users\<你>\.workbuddy\binaries\python\envs\pipeline-watcher
+   ...\envs\pipeline-watcher\Scripts\python.exe -m pip install -r requirements.txt
+   ...\envs\pipeline-watcher\Scripts\python.exe -c "import watcher, demand_agent, feishu_link, model_router"
    ```
    为什么必须隔离：2026-11-16 有人往共用的 `versions\3.13.12` 里装 faster-whisper，把这套依赖清掉了。`watcher.py` 第 37 行 `import requests` 直接失败，而 `pythonw` 没有控制台、traceback 无处输出——日志没有一行异常、不弹窗、端口不监听，整条流水线**静默停摆三天**才被发现。依赖装在专用 venv 里，别的 skill 怎么折腾都碰不到它。
 2. **生成配置**：把 6 个 `*.example.json` 复制成同名正式文件；`pipeline/config.json` 填入自己的模型 key 与飞书凭据。四角色模型路由见 `pipeline/model_router.py`：`deepseek_api_key`（分析员）/ `kimi_api_key`（评审员 K3.1 Pro）分别填两家官方 key（**不走百炼**）；`volcengine_asr_key` 是火山录音转写主路径的新版控制台 API Key（老版用 `volcengine_asr_app_id` + `volcengine_asr_access_key`）；`bailian_api_key` 给 Qwen 写手和转写回退通道；`api_key` 是智谱核实员。`kimi_api_url` 只在用国际站时填。`model_roles` 可逐角色改型号，`asr_provider` 默认 `volcengine`（可切回 `bailian`），`asr_model` 控制百炼回退型号。任一 key 缺失会自动降级并写日志，不会把流水线挂死。
@@ -96,7 +97,7 @@ python test_volc_asr.py                    # 火山转写链路，53 项打桩�
 python test_model_router.py --live          # 额外用真 key 给四角色各发一次最小请求
 ```
 
-全套 **26 套**逐个跑 `for %f in (test_*.py) do python %f`（cmd）即可；各套输出自带断言计数，不再写死总数。
+全套 **27 套**逐个跑 `for %f in (test_*.py) do python %f`（cmd）即可；各套输出自带断言计数，不再写死总数。
 测试里有一部分是静态断言（检查前后端接口契约、页面元素 id），不依赖真实密钥与业务数据。
 
 > **仓库快照里直接跑会红**：`pipeline/tests/` 比 `pipeline/` 低一层，而多数测试写死了
@@ -125,7 +126,7 @@ python test_model_router.py --live          # 额外用真 key 给四角色各�
 
 **11-11 ~ 11-13 补记**：流水线「进门直出纪要」改造落地——进门判定取消（需求方 11-12 拍板，只留 ≤300 字纯派活短路直接进需求分析），一切素材进门自动出纪要再逐条定去向；新增 `builtin_asr.py`（WorkBuddy 内置转写优先，排队超 40 分钟或失败落豆包兜底）、`material_brief.py`、`task_bridge.py` 等模块；`model_router.py` 支持 `custom` 平台（ccSwitch 等 OpenAI 兼容代理接 Claude/GPT，`custom_api_url` + `custom_api_key` 配，缺地址直接报错不乱打门）。
 
-**11-17 补记**：**依赖隔离**——流水线改用专用 venv `envs\chaoge-watcher`，`启动心跳.bat` 与注册表自启项一并切换。原因是 11-16 往共用的 `versions\3.13.12` 装 faster-whisper 把 requests / openai / python-docx / mutagen / lark-oapi / xlsxwriter 清掉了，watcher 启动即死且不留日志，静默停摆三天。详见 `requirements.txt` 顶部说明。
+**11-17 补记**：**依赖隔离**——流水线改用专用 venv `envs\pipeline-watcher`，`启动心跳.bat` 与注册表自启项一并切换。原因是 11-16 往共用的 `versions\3.13.12` 装 faster-whisper 把 requests / openai / python-docx / mutagen / lark-oapi / xlsxwriter 清掉了，watcher 启动即死且不留日志，静默停摆三天。详见 `requirements.txt` 顶部说明。
 
 **11-18 ~ 11-21 补记**：飞书 Claw 语音自动接管（心跳扫 `Temp\feishu-media` 复制进录音投递，首次不翻旧账、超 24h 不碰）；「今天」页卡只读卡改可点跳事项管理并高亮。11-21 **纪要纠错**：纪要全文弹窗改左右并排（左读正文、右登记「错词 → 正确写法」，边读边改）；执行前预览三处命中数，确认后一次同步会议纪要 md / 逐字转写稿 `_原始素材.md` / Q1..Qn 分流卡的标题、原文引用、上下文、待办、要点（结构字段不动、其他卡不动）；写前备份到产出目录 `_纠错备份\<时间戳>\`，可一键精确退回。后端新增 `/api/correct_preview|history|apply|undo` 四个接口。`pipeline/tests/test_minutes_correct.py` 5 项回归覆盖预览零写入、三处同步、字段保护、退回、非法规则拦截，生产与仓库两种目录布局均可跑。
 
@@ -134,5 +135,14 @@ python test_model_router.py --live          # 额外用真 key 给四角色各�
 **11-27 补记**：新增 `workbench/启动工作台看板.bat`（此前只在桌面、未入快照）。修复双击后浏览器先于服务打开导致 `ERR_CONNECTION_REFUSED`、必须手动刷新才出界面的问题：原脚本 `timeout /t 3` 固定等待常不够（`data.json` 加载偏慢），且给 `serve.py` 传 `--no-browser` 禁用了它自带的就绪等待；新脚本改为轮询 `/api/ping` 最多 40 秒，返回 200 才打开看板，超时给出排查提示。桌面生产脚本已同步修复；仓库版按惯例改用 `%~dp0` 相对定位、UTF-8 BOM + CRLF。
 
 **12-05 补记**：**素材入口可在设置页配置**（同机解耦）。原实现把「额外扫描目录」写死成 Claw 一个常量，想接别的系统只能改代码。现在 `watcher.py` 的 `EXTRA_INBOXES` 改为 `DEFAULT_EXTRA_INBOXES`（仅兜底），新增 `extra_inboxes()` 每轮心跳重读 `pipeline/config.json` 的 `extra_inboxes`，只返回「启用且目录真实存在」的入口，配过就严格按配置执行（停用/失效不扫，也不会偷偷回落默认）。`serve.py` 新增 `pipeline_inboxes_view()`，`/api/pipeline_config` 支持读写入口列表（去重、丢空路径、尾斜杠归一；**只在请求带 `inboxes` 时才覆盖**，保存其它设置不会清空入口）。`dashboard.html` 设置面板新增「素材入口」一节：启用勾选 / 别名 / 路径 / 删除 / 目录是否存在，窄屏折行无横向滚动。**注意：入口只解决「文件送到」**，目录仍是 `<入口>\<项目>\_原始\`，只认 txt/md/docx/pdf/图片/音视频；送进来的内容要本身是可读文本才有分析价值。
+
+**12-06 补记（本次快照，补齐 11-22 ~ 12-06 未同步的累积改动）**：
+
+- **纪要纠错同步回写 Obsidian 转写存档（选 A）**：纠错原先只改 `执行产出/<REQ>/` 的纪要、`_原始素材.md`、Q 卡，OB 权威存档不跟着变，两边越走越远。`serve.py` 新增 `OB_TRANSCRIPT_DIR` 与 `_ob_find_transcript / _ob_split / _ob_stamp / _ob_sync_transcript`：改完转写即回写 OB，写前备份到该卡 `_纠错备份/<时间戳>/ob_transcript.md`，frontmatter 追加 `corrected_at / corrected_req / corrected_mode`（`date / source / type` 原样保留）；`correct_undo` 一并还原。护栏：相似度门槛 `0.90` 且用**纠正前**的转写备份比对（短稿不会被误判成异版）；同版整份覆盖，异版只按词替换（0 命中即跳过），已最新则跳过，重复跑幂等。前端提示追加「／OB 存档同步 N 处」或「／OB 未同步：原因」。
+- **历史补同步工具** `pipeline/sync_ob_transcript.py`：扫 `_纠错备份/*/meta.json` 取替换规则回放，默认干跑、`--apply` 才写，并补写 meta.json 使「退回上次」也能还原 OB。
+- **各 agent 关口留痕**：结果页新增 `_agent_trace` / `.agent-trace` 折叠区，只报档案里真留下证据的关口，写清判定与依据（逐份通过的份数、未通过原因），没跑过就明说没跑。
+- **交付形态为 HTML 时根目录主 HTML 当正文**：`_output_bucket / _pick_must_read` 增加 `spec_format` 参数，`spec_format=html` 时根目录那份 HTML 归「给人看」并优先必读，子目录/技术附件里的 HTML 仍归技术附件。
+- **测试**：`pipeline/tests/` 补齐到 **27 套**；`test_minutes_correct.py` 从 5 项扩到 **9 项**（新增 OB 同版整份同步、异版按词替换、OB 缺文件跳过、退回一并还原），仓库布局下直接跑全 PASS。
+- 顺手脱敏一处漏网手机号示例（`material_time.py` 文档字符串 → `13XXXXXXXXX`）。
 
 > ✅ 火山转写已在 2026-11-10 用真 key 端到端跑通：`audio.data` 本地 base64 直传被接口接受（官方文档虽只列 `audio.url`），不需要 TOS / IAM AK-SK；2.26MB / 约 2.5 分钟会议 10.7 秒出稿。key 必须是豆包语音新版控制台的 **UUID**，火山方舟的 `ark-` key 会报 `401 Invalid X-Api-Key`。详见 `docs/架构说明.md`。

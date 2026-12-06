@@ -6,7 +6,7 @@
 隔离临时目录，不碰真实台账 / 执行产出。用法：python test_output_dir.py
 """
 import json
-from identity import R  # 身份文案脱敏层
+from identity import R  # 身份文案脱敏层（真名从本地 config.json 读）
 import os
 import shutil
 import sys
