@@ -9,7 +9,7 @@
 依赖: 仅 Python 标准库（无需 pip install）
 """
 import json
-from identity import R  # 身份文案脱敏层
+from identity import R  # 身份文案脱敏层（真名从本地 config.json 读）
 import sys
 import os
 from datetime import datetime, date

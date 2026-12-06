@@ -18,7 +18,8 @@ h1{font-size:22px;color:var(--primary);}
 .conn{font-size:12px;padding:2px 10px;border-radius:10px;background:#eef0f4;color:var(--muted);}
 .conn.ok{background:#e7f6ec;color:#15803d;}
 .conn.bad{background:#fde8e8;color:#a32d2d;}
-#headerOps{margin-left:auto;display:flex;gap:8px;flex-wrap:wrap;}
+#headerOpsWrap{margin-left:auto;display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0;}
+#headerOps{display:flex;gap:8px;flex-wrap:wrap;min-width:0;}
 .btn{background:var(--primary);color:#fff;border:none;border-radius:8px;padding:8px 14px;font-size:13px;cursor:pointer;}
 .btn.ghost{background:#fff;color:var(--primary);border:1px solid var(--primary);}
 .btn.sm{padding:4px 10px;font-size:12px;}
@@ -373,6 +374,23 @@ details.run-tech pre{white-space:pre-wrap;word-break:break-all;overflow-wrap:any
 /* 2026-11-18：主文档独占绿框，导读只做小链接，其余文档整体折叠 */
 .out-guide-path{font-size:12px;color:#8a5b00;background:#fff8e6;border:1px solid #f0dca8;border-radius:6px;padding:2px 9px;word-break:break-word;overflow-wrap:anywhere;}
 .out-guide-more{display:flex;flex-wrap:wrap;gap:6px 8px;align-items:center;min-width:0;margin-top:8px;padding-top:7px;border-top:1px dashed #cfe6d3;font-size:11.5px;color:#5b6b60;}
+/* 2026-11-22：各 agent 关口的工作留痕（判定 + 依据）。浅底深字，窄屏自动换行 */
+.agent-trace{margin:10px 0;border:1px solid #d9e0f5;border-radius:9px;background:#f7f9ff;min-width:0;}
+.agent-trace>summary{cursor:pointer;padding:8px 11px;font-size:12.5px;font-weight:700;color:#33417a;line-height:1.6;word-break:break-word;overflow-wrap:anywhere;}
+.agent-peek{display:inline-block;margin-left:8px;font-size:11.5px;font-weight:600;color:#7a4a00;}
+.agent-steps{padding:0 11px 9px;min-width:0;}
+.agent-step{border-top:1px dashed #d7def4;padding:8px 0 3px;min-width:0;word-break:break-word;overflow-wrap:anywhere;}
+.agent-step-h{display:flex;flex-wrap:wrap;gap:5px 9px;align-items:center;min-width:0;font-size:12px;color:#222;}
+.agent-role{font-size:11px;color:#5b6470;background:#eef0f6;border-radius:5px;padding:1px 6px;}
+.agent-verdict{font-size:11.5px;font-weight:600;color:#1d6b37;}
+.agent-verdict.bad{color:#a32d2d;}
+.agent-basis{margin-top:5px;font-size:11.5px;color:#4b5563;line-height:1.7;min-width:0;}
+.agent-basis>div{margin:1px 0;word-break:break-word;overflow-wrap:anywhere;}
+.agent-items{margin:6px 0 0;border:1px dashed #cfd8ef;border-radius:7px;padding:5px 8px;min-width:0;background:#fff;}
+.agent-items>summary{cursor:pointer;font-size:11.5px;color:#42529a;font-weight:600;}
+.agent-item{padding:5px 0;border-top:1px dashed #e3e8f5;font-size:11.5px;line-height:1.6;word-break:break-word;overflow-wrap:anywhere;}
+.agent-item:first-of-type{border-top:0;}
+.agent-why{color:#a32d2d;margin-top:2px;}
 .out-more{margin-top:9px;border:1px dashed var(--border);border-radius:8px;padding:7px 10px;min-width:0;background:#fcfcfd;}
 .out-more>summary{cursor:pointer;font-size:12px;color:#556;font-weight:600;word-break:break-word;overflow-wrap:anywhere;}
 .out-more .out-file:last-child{border-bottom:0;}
@@ -626,12 +644,39 @@ tr.task-flash td{background:#eaf2ff!important}
 .inbox-on{display:inline-flex;align-items:center;gap:5px;font-size:12px;color:#1f2937;flex:none;}
 .inbox-on input{width:auto!important;}
 .inbox-state{font-size:11px;flex:1 1 100%;}
+.lex-card{grid-column:1/-1;min-width:0;gap:8px;}
+.lex-bar{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;min-width:0;}
+.lex-bar>*{min-width:0;}
+.lex-bar button{white-space:normal;}
+.lex-on{display:inline-flex;align-items:center;gap:5px;font-size:12px;color:#1f2937;}
+.lex-on input{width:auto!important;}
+.lex-rules{max-height:230px;overflow:auto;border:1px solid var(--border);border-radius:8px;background:#fff;}
+.lex-row{display:flex;flex-wrap:wrap;gap:4px 8px;align-items:baseline;padding:7px 9px;border-bottom:1px solid #eef0f3;font-size:12px;word-break:break-word;overflow-wrap:anywhere;min-width:0;}
+.lex-row:last-child{border-bottom:0;}
+.lex-badge{font-size:10px;padding:1px 6px;border-radius:9px;flex:none;}
+.lex-badge.on{background:#dcfce7;color:#166534;}
+.lex-badge.cand{background:#fef3c7;color:#92400e;}
+.lex-badge.off{background:#f1f5f9;color:#475569;}
+.lex-row b{color:#1f2937;}
+.lex-meta{color:#6b7280;font-size:11px;flex:1 1 180px;min-width:0;}
+.lex-warn{color:#b45309;}
+.lex-ops{display:flex;flex-wrap:wrap;gap:4px;flex:none;}
+.lex-ops button{font-size:10.5px;padding:2px 7px;border:1px solid var(--border);border-radius:6px;background:#fff;color:#374151;cursor:pointer;white-space:normal;}
+.lex-ops button:hover{background:#eef2ff;}
+.lex-ops button.danger{color:#b91c1c;}
+.lex-preview,.lex-log{font-size:11px;color:#5b6470;min-width:0;}
+.lex-preview input{font-size:12px;}
+.lex-preview pre,.lex-log pre{white-space:pre-wrap;word-break:break-word;overflow-wrap:anywhere;background:#f6f7fb;border:1px solid var(--border);border-radius:7px;padding:7px 9px;margin:5px 0 0;max-height:110px;overflow:auto;font-size:11px;color:#334155;}
 </style>
 </head>
 <body data-page-node-id="h9TgLFsjt2DtbZLHxsD08D">
-<header data-page-node-id="cpqZJrAeXqZkzUiRRwsBpN"><h1 data-page-node-id="9z2iYGTZM5wQU9VHWoDXRx">🧰 需求方智能工作台</h1><span class="sub" data-page-node-id="SMYDOm3pIwQ9KD1kuhNDEw"><span data-page-node-id="bOMspX1H16q419Gu9pewuk">本地可编辑看板 · 数据存于 workbench/data.json · 所有改动自动保存</span></span><span class="conn" id="conn" data-page-node-id="0jmXklIB00bjziMwh3txnw">连接检测中…</span><div id="headerOps" data-page-node-id="12QgBAdyCgDyK69u72Oaog">
-  <button class="btn ghost" id="addProj" data-page-node-id="dkzpv2d1QYsoUudjJHiG33">+ 添加项目</button>
-  <button class="btn" id="addTask" data-page-node-id="o3q2cklz1FVsZTKrC7M5fM">+ 添加事项</button>
+<header data-page-node-id="cpqZJrAeXqZkzUiRRwsBpN"><h1 data-page-node-id="9z2iYGTZM5wQU9VHWoDXRx">🧰 需求方智能工作台</h1><span class="sub" data-page-node-id="SMYDOm3pIwQ9KD1kuhNDEw"><span data-page-node-id="bOMspX1H16q419Gu9pewuk">本地可编辑看板 · 数据存于 workbench/data.json · 所有改动自动保存</span></span><span class="conn" id="conn" data-page-node-id="0jmXklIB00bjziMwh3txnw">连接检测中…</span>
+<div id="headerOpsWrap">
+  <div id="headerOps" data-page-node-id="12QgBAdyCgDyK69u72Oaog">
+    <button class="btn ghost" id="addProj" data-page-node-id="dkzpv2d1QYsoUudjJHiG33">+ 添加项目</button>
+    <button class="btn" id="addTask" data-page-node-id="o3q2cklz1FVsZTKrC7M5fM">+ 添加事项</button>
+  </div>
+  <!-- 设置按钮全页卡常显：事项管理以外的页卡只隐藏新建按钮（setTab / renderPending） -->
   <button class="btn ghost" id="btnSettings" title="模型角色 / 密钥 / 转写引擎 在线配置">⚙ 设置</button>
 </div></header>
 <div id="saveWarn" data-page-node-id="MYpLIqioaJ5axOB4RIghcK">
@@ -850,7 +895,7 @@ tr.task-flash td{background:#eaf2ff!important}
 <div class="overlay note-overlay" id="agentChatOverlay">
   <div class="modal note-modal chat-modal">
     <h2>🗣 跟作者聊（能改文件）</h2>
-    <div class="chat-lead">问的是写这份产出的 Codex / Claude 本人——它知道当时为什么这么写，也能当场改文件。这里不开「批阅意见 → 重做」那封单向信，而是给你开一个真的命令行窗口当面说清楚。<b>点「打开终端」时，工作台会自动把完整背景（需求稿、你的追问回答、批阅意见、逐份验收结果、核实记录）写成 `_聊前背景_自动生成.md` 放进产出目录，作者一进来就能读到</b>，不用你手工喂。聊完回到这里点「收新产出」，新版会回到待阅队列这张卡上，原来的批阅按钮都还在。只想快速核对字面意思，用卡片上的「🔍 按原文核实（快）」更省事，手机也能用。
+    <div class="chat-lead">问的是写这份产出的 Codex / Claude 本人——它知道当时为什么这么写，也能当场改文件。这里不开「批阅意见 → 重做」那封单向信，而是给你开一个真的命令行窗口当面说清楚。<b>点「打开终端」时，工作台会自动把完整背景（需求稿、你的追问回答、批阅意见、逐份验收结果、核实记录）写成 `_聊前背景_自动生成.md` 放进产出目录，作者一进来就能读到</b>，不用你手工喂。聊完回到这里点「收新产出」，新版会回到待阅队列这张卡上，原来的批阅按钮都还在。只想快速核对字面意思，用卡片上的「🔍 按原文核实（快）」更省事，手机也能用。</div>
     <input type="hidden" id="chatRid" value="">
     <div class="chat-pick" id="chatAgents"></div>
     <div class="chat-path" id="chatPath">正在读产出目录…</div>
@@ -1423,7 +1468,9 @@ async function openTaskOutput(rid){
     const f=files.find(x=>x.name===must)||files[0];
     const url=f.sheet
       ? `/api/req_sheet?id=${encodeURIComponent(rid)}&file=${encodeURIComponent(f.name)}`
-      : `/preview.html?id=${encodeURIComponent(rid)}&file=${encodeURIComponent(f.name)}`;
+      : /\.(html|htm)$/i.test(f.name)
+        ? `/api/req_file?id=${encodeURIComponent(rid)}&file=${encodeURIComponent(f.name)}&raw=1`
+        : `/preview.html?id=${encodeURIComponent(rid)}&file=${encodeURIComponent(f.name)}`;
     window.open(url,"_blank","noopener");
   }catch(e){ alert("打开产出失败："+e.message); }
 }
@@ -1683,7 +1730,7 @@ function renderSettings(){
   const fst=(c.keys||{})["feishu_app_secret"]||{};
   h+=`<div class="skey">${keyStatus("feishu_app_secret")}</div><input id="set_key_feishu_app_secret" type="password" placeholder="${fst.set?"留空保持不变":"填入新密钥"}" autocomplete="new-password"></div></div>`;
   // 2026-12-05 素材入口：同机解耦，另挂一个「微信转发记录」目录，不必再挤进 Claw
-  h+='<div class="sstep">素材入口 · 谁把文件送进流水线<span class="sstep-desc">同机上的其它入口（如收到微信转发记录的工作台）。目录下按「项目\\_原始\\」放 txt / md / docx / pdf / 图片 / 音视频，心跳下一轮自动抓走分析。Claw 是默认入口，删掉它「微信直发」就不进流水线了；停用=不扫。</span></div>';
+  h+='<div class="sstep">素材入口 · 谁把文件送进流水线<span class="sstep-desc">同机上的其它入口（如AI 工作台收到的微信转发记录）。目录下按「项目\\_原始\\」放 txt / md / docx / pdf / 图片 / 音视频，心跳下一轮自动抓走分析。Claw 是默认入口，删掉它「微信直发」就不进流水线了；停用=不扫。</span></div>';
   h+='<div class="sstep-note" style="font-size:11px;color:#6b7280;margin:0 0 8px">路径只填到「inbox 根目录」，别填到 _原始 那一层。保存后心跳每轮重读，无需重启。</div>';
   h+='<div class="inbox-rows" id="setInboxRows"></div>';
   h+='<div style="margin-top:8px"><button class="btn ghost sm" id="setInboxAdd">+ 添加入口</button></div>';
@@ -1707,7 +1754,7 @@ function renderInboxRows(){
                       :'<span class="skey-no">目录还不存在（保存后需自行创建；不存在时心跳不会扫）</span>';
     return `<div class="inbox-row" data-i="${i}">
       <label class="inbox-on"><input type="checkbox" data-k="enabled" ${it.enabled!==false?"checked":""}> 启用</label>
-      <input data-k="label" value="${esc(it.label||"")}" placeholder="别名，如 工作台转发">
+      <input data-k="label" value="${esc(it.label||"")}" placeholder="别名，如 本公司工作台">
       <input data-k="path" value="${esc(it.path||"")}" placeholder="D:\\某\\素材目录">
       <button class="btn ghost sm" data-del="${i}">删除</button>
       <div class="inbox-state">${ok}</div>
@@ -2087,7 +2134,7 @@ function restoreRawPanels(){
 }
 
 function tabOf(it){
-  if(it.kind==="req_ask") return "ask";
+  if(it.kind==="req_ask"||it.kind==="lex_confirm") return "ask";
   if(it.kind==="approval") return "read";
   return "review";
 }
@@ -2397,7 +2444,7 @@ const DONE_TAGS={
   rejected:{label:"✕ 已撤回",cls:"rejected"}
 };
 /* 2026-11-11 需求方：已完成页再加两个筛选维度——按类型（会议纪要 / 需求处理 / …）
-   和按项目（需求流水线 / 企业AI工作台 / …）。类型从 route + 产出特征推出来，
+   和按项目（负责人需求 / 企业AI工作台 / …）。类型从 route + 产出特征推出来，
    项目取需求稿里的 project 字段；都不改后端，纯前端归类。 */
 const DONE_TYPES={
   minutes:{label:"📝 会议纪要"},
@@ -2549,7 +2596,9 @@ async function loadDoneOutputs(id){
     }
     const link=f=>f.sheet
       ? `/api/req_sheet?id=${encodeURIComponent(id)}&file=${encodeURIComponent(f.name)}`
-      : `/preview.html?id=${encodeURIComponent(id)}&file=${encodeURIComponent(f.name)}`;
+      : /\.(html|htm)$/i.test(f.name)
+        ? `/api/req_file?id=${encodeURIComponent(id)}&file=${encodeURIComponent(f.name)}&raw=1`
+        : `/preview.html?id=${encodeURIComponent(id)}&file=${encodeURIComponent(f.name)}`;
     const must=(j.guide||{}).must_read;
     const rows=files.map(f=>`<div class="done-file"><span>${f.name===must?"⭐ ":"📄 "}${esc(f.name)}</span>`
       +(f.preview?`<a href="${link(f)}" target="_blank" rel="noopener">${f.sheet?"📊 打开表格网页版":"📖 打开全文"}</a>`
@@ -2807,7 +2856,23 @@ function pendDispatchCard(it){
   </div>`;
 }
 
+function pendLexCard(it){
+  const cs=it.candidates||[];
+  const rows=cs.map(c=>{
+    const guarded=c.auto_ok?"":'<span class="lex-warn">护栏：'+esc(c.reason||"需人工确认")+'</span> · ';
+    const ops='<button data-lex-confirm="1" data-id="'+esc(it.id)+'" data-rule="'+esc(c.id)+'" data-force="'+(c.auto_ok?"0":"1")+'">'+(c.auto_ok?"启用":"强制启用")+'</button>'
+      +'<button data-lex-dismiss="1" data-id="'+esc(it.id)+'">忽略</button>';
+    return '<div class="lex-row"><span class="lex-badge cand">候选</span><b>'+esc(c.from)+'</b> → <b>'+esc(c.to)+'</b>'
+      +'<span class="lex-meta">'+guarded+'命中 '+esc(c.count)+' 次 · '+esc(c.evidence||"")+'</span>'
+      +'<span class="lex-ops">'+ops+'</span></div>';
+  }).join("");
+  return '<div class="pend-card req" data-id="'+esc(it.id)+'" data-kind="lex_confirm">'
+    +'<div class="pend-title">🗣 '+esc(it.title||"转写词表待确认")+'<span class="pill" style="background:#8a5b00;color:#fff;">等你确认</span></div>'
+    +'<div class="pend-ask-tip" style="margin-bottom:8px;">这段转写命中了 '+cs.length+' 条待确认的纠错规则。确认后<strong>下一次</strong>转写遇到同一个词会自动改；本次纪要按原稿出的，没有改动。带「护栏」的是整句/含数字等容易改反的规则，要点「强制启用」才算你确认过。</div>'
+    +'<div class="lex-rules">'+rows+'</div></div>';
+}
 function pendReqCard(it){
+  if((it.kind||"")==="lex_confirm") return pendLexCard(it);
   if((it.kind||"")==="req_intake") return pendIntakeCard(it);
   if((it.kind||"")==="req_dispatch") return pendDispatchCard(it);
   const d=it.draft||{};
@@ -3933,7 +3998,7 @@ document.addEventListener("click",e=>{
     // 下拉末项「＋ 新建项目…」：先建项目主数据，再回填 id，同名直接选中不重复建
     if(psel && psel.value==="__new__"){
       openNote({title:"新建项目",hint:"项目名称必填；已存在同名项目会直接选中，不会重复建。",
-        placeholder:"例如：公司项目申报",okText:"创建并选中"},name=>{
+        placeholder:"例如：资金申报",okText:"创建并选中"},name=>{
         const nm=(name||"").trim();
         if(!nm){ showPendMsg("没填项目名，本次按「未归属」继续。"); askNote(""); return; }
         fetch("/api/project_new",{method:"POST",headers:{"Content-Type":"application/json"},
@@ -4036,12 +4101,17 @@ function buildOutHtml(j, it0, rid){
       +`background:${ok?"#e7f5ea":"#fdecec"};color:${ok?"#1a7f37":"#a32d2d"};`
       +`border:1px solid ${ok?"#bfe3c8":"#f2c4c4"}">${ok?"✅ 已通过":"❌ 待修正"}</span>`;
   };
+  const isApp=f=>/\.(html|htm)$/i.test(f.name||"");
   const link=(f,label)=>{
     // 2026-11-10 需求方：Excel 交付物也走网页版预览（不开 Excel 直接看表）
+    // 2026-11-24：交付物是 HTML 应用时走 raw 直出本体；preview.html 会把源码当文本转义，只能看到一堆标签。
     const href=f.sheet
       ? `/api/req_sheet?id=${encodeURIComponent(rid)}&file=${encodeURIComponent(f.name)}`
-      : `/preview.html?id=${encodeURIComponent(rid)}&file=${encodeURIComponent(f.name)}`;
-    return `<a class="out-prev" href="${href}" target="_blank" rel="noopener">${label||(f.sheet?"📊 打开表格网页版":"📖 打开 HTML 审阅版")}</a>`;
+      : isApp(f)
+        ? `/api/req_file?id=${encodeURIComponent(rid)}&file=${encodeURIComponent(f.name)}&raw=1`
+        : `/preview.html?id=${encodeURIComponent(rid)}&file=${encodeURIComponent(f.name)}`;
+    const def=f.sheet?"📊 打开表格网页版":(isApp(f)?"🚀 打开应用":"📖 打开 HTML 审阅版");
+    return `<a class="out-prev" href="${href}" target="_blank" rel="noopener">${label||def}</a>`;
   };
   const row=(f,star)=>{
     const rv=revMap[f.name], why=(rv&&!rv.pass&&(rv.issues||[]).length)
@@ -4057,7 +4127,7 @@ function buildOutHtml(j, it0, rid){
   if(must){
     const rest=Math.max(0,(g.total||all.length)-1);
     const mainLink=must.preview
-      ? link(must,must.sheet?"📊 打开表格网页版":"📖 打开这份报告")
+      ? link(must,must.sheet?"📊 打开表格网页版":(isApp(must)?"🚀 打开应用":"📖 打开这份报告"))
       : `<span class="out-guide-path">本地文件：${esc(must.name)}（Word/PDF 不支持网页预览，去产出目录双击打开）</span>`;
     html+='<div class="out-guide">'
       +`<div class="out-guide-h">✅ 这批 ${g.total||all.length} 个文件里，你要验收的只有这 1 份</div>`
@@ -4065,6 +4135,30 @@ function buildOutHtml(j, it0, rid){
       +`<div class="out-guide-tip">${rest?`其余 ${rest} 份（证据、对照表、代码与检查记录）已收进下面折叠区，给工程同事交接备查，验收不用看。`:"这批产出就这一份文档，看完就能拍板。"}</div>`
       +(gd?`<div class="out-guide-more">📄 想先看 AI 写的一页纸速览？${link(gd,"打开导读")}<span class="out-guide-tip" style="margin:0">（摘要，不是交付物本身）</span></div>`:"")
       +'</div>';
+  }
+  // 2026-11-22 需求方：各 agent 关口到底判了什么、依据是什么，结果页直接可查。
+  // 只看档案里真实留痕的步骤，没跑过的关口不编。
+  const trace=(j.agent_trace||[]).filter(x=>x&&x.name);
+  const rvStep=trace.find(x=>x.key==="reviewer");
+  if(trace.length){
+    const steps=trace.map(x=>{
+      const basis=(x.basis||[]).length
+        ? `<div class="agent-basis">${x.basis.map(b=>`<div>· ${esc(b)}</div>`).join("")}</div>` : "";
+      const its=(x.items||[]).length
+        ? `<details class="agent-items"><summary>逐份判定 ${x.items.length} 份 · 点开看每份依据</summary>`
+          +x.items.map(t=>`<div class="agent-item"><b>${esc(t.name)}</b> ${t.pass?"✅ 通过":"❌ 未通过"}`
+            +((t.issues||[]).length?`<div class="agent-why">${t.issues.map(esc).join("；")}</div>`:"")
+            +`</div>`).join("")+'</details>'
+        : "";
+      const bad=!x.pass&&/未达标|未通过|未产出|转人工/.test(x.verdict||"");
+      return `<div class="agent-step"><div class="agent-step-h"><b>${esc(x.name)}</b>`
+        +`<span class="agent-role">${esc(x.role||"")}</span>`
+        +`<span class="agent-verdict${bad?" bad":""}">${esc(x.verdict||"")}</span></div>`
+        +basis+its+`</div>`;
+    }).join("");
+    html+='<details class="agent-trace"><summary>🤖 各关口做了什么（'+trace.length+' 道）· 点开看判定与依据'
+      +(rvStep?`<span class="agent-peek">自检：${esc(rvStep.verdict||"")}</span>`:"")
+      +'</summary><div class="agent-steps">'+steps+'</div></details>';
   }
   const other=[...rd.filter(f=>f!==must&&f!==gd),...rf];
   if(other.length){
@@ -4108,7 +4202,35 @@ function loadReqOutputs(){
 const _pendObserver=new MutationObserver(()=>loadReqOutputs());
 document.addEventListener("DOMContentLoaded",()=>{
   const l=document.getElementById("pendList");
-  if(l) _pendObserver.observe(l,{childList:true});
+  if(l){
+    _pendObserver.observe(l,{childList:true});
+    // 转写词表确认卡：启用 / 强制启用 / 忽略（不进 req 卡的动作分发）
+    l.addEventListener("click",e=>{
+      const en=e.target.closest("[data-lex-confirm]");
+      const dis=e.target.closest("[data-lex-dismiss]");
+      if(!en&&!dis) return;
+      e.preventDefault(); e.stopPropagation();
+      const b=en||dis, id=b.dataset.id;
+      const card=b.closest(".pend-card");
+      if(en){
+        const rule=b.dataset.rule, force=b.dataset.force==="1";
+        if(force&&!confirm("这条被护栏拦下（整句/含数字等，容易改反）。确实要启用吗？")) return;
+        fetch("/api/lex_confirm",{method:"POST",headers:{"Content-Type":"application/json"},
+          body:JSON.stringify({id:id,rule_id:rule,force:force})})
+          .then(r=>r.json()).then(j=>{
+            showPendMsg(j.ok?("✓ "+(j.msg||"已启用")):("✗ "+(j.error||"失败")));
+            if(j.ok&&card){ card.style.opacity="0.5"; }
+            loadPending();
+          }).catch(err=>showPendMsg("✗ 失败："+err.message));
+      }else{
+        // 忽略：只归档卡片，不落规则
+        fetch("/api/lex_dismiss",{method:"POST",headers:{"Content-Type":"application/json"},
+          body:JSON.stringify({id:id})})
+          .then(r=>r.json()).then(()=>loadPending())
+          .catch(err=>showPendMsg("✗ 失败："+err.message));
+      }
+    },true);
+  }
 });
 
 load().then(()=>{

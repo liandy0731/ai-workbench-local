@@ -13,7 +13,8 @@ v2 改进：
 - 响应头加 no-store，避免浏览器缓存旧页面
 """
 import datetime
-from identity import R  # 身份文案脱敏层
+import difflib
+from identity import R  # 身份文案脱敏层（真名从本地 config.json 读）
 import html
 import json
 import os
@@ -275,14 +276,14 @@ def _mirror_ob(cfg, item, report_path):
         with open(src_path, encoding="utf-8", errors="replace") as f:
             body = f.read()
         with open(os.path.join(raw_dir, base + ".md"), "w", encoding="utf-8") as f:
-            f.write(f"---\ndate: {now_str()}\nsource: {src_name}\ntype: 需求流水线-原始素材\n---\n\n{body}")
+            f.write(R(f"---\ndate: {now_str()}\nsource: {src_name}\ntype: [[leader]]需求-原始素材\n---\n\n{body}"))
 
     shutil.copy2(report_path, os.path.join(rep_dir, base + ".md"))
 
     d = item.get("draft") or {}
     if not os.path.exists(ledger):
         with open(ledger, "w", encoding="utf-8") as f:
-            f.write("# 需求流水线台账\n\n> 流水线自动追加，勿手改结构；详情见「分析报告」「原始素材」\n\n")
+            f.write(R("# [[leader]]需求台账\n\n> 流水线自动追加，勿手改结构；详情见「分析报告」「原始素材」\n\n"))
     with open(ledger, "a", encoding="utf-8") as f:
         f.write(
             f"- {now_str()}｜[[{base}]]｜{d.get('title', '')}｜{d.get('project', '')}"
@@ -333,7 +334,7 @@ def finalize_rejected(item):
             ledger = os.path.join(ob, "台账.md")
             if not os.path.exists(ledger):
                 with open(ledger, "w", encoding="utf-8") as f:
-                    f.write("# 需求流水线台账\n\n> 流水线自动追加，勿手改结构；详情见「分析报告」「原始素材」\n\n")
+                    f.write(R("# [[leader]]需求台账\n\n> 流水线自动追加，勿手改结构；详情见「分析报告」「原始素材」\n\n"))
             with open(ledger, "a", encoding="utf-8") as f:
                 f.write(f"- {now_str()}｜{d.get('title', '')}｜已驳回｜原因：{reason}｜来源：{src}\n")
             notes.append("OB 台账已留痕")
@@ -366,6 +367,10 @@ def finalize_approved(item):
 
 
 PIPELINE_DIR = R(r"D:\WorkBuddy\[[owner]]专享\[[leader]]需求")
+
+# OB 录音转写权威存档（与流水线 watcher.py 的 OB_TRANSCRIPT 同一路径）。
+# 2026-12-06 需求方选 A：工作台「纪要纠错」改转写时，同步回写这里，两边不再各走各的。
+OB_TRANSCRIPT_DIR = R(r"D:\BaiduSyncdisk\ObsidianVaults\MyVault\项目\企业AI落地\[[leader]]需求\录音转写")
 
 # ---------- 后台设置：流水线模型/密钥在线配置（2026-11-13 需求方：随时换 key 和模型） ----------
 # 读的是流水线的 config.json（model_router 每轮心跳重读，改完即生效，不用重启）。
@@ -680,11 +685,22 @@ def _is_guide(rel):
     return any(k.lower() in b for k in _GUIDE_HINT)
 
 
-def _output_bucket(rel, ext):
-    """read=给人看的文档；ref=备查文档；tech=代码/证据/配置，产品经理不用看。"""
+def _output_bucket(rel, ext, spec_format=""):
+    """read=给人看的文档；ref=备查文档；tech=代码/证据/配置，产品经理不用看。
+
+    2026-11-24 需求方：需求可指定交付形态为 HTML 应用（spec_override.format=html），
+    这时那份 HTML 就是「给人看的主交付」，不能再按 .html 后缀一律扔进技术附件。
+    spec_format 由 read_req_output 从需求档案带进来，只影响「作为交付物的 HTML」，
+    其余 HTML（网页参考版等）仍按老规矩归 tech。
+    """
     low = rel.lower()
     parts = rel.split("/")
     top = parts[0] if len(parts) > 1 else ""
+    # 交付形态声明为 HTML：根目录的主 HTML 视为正文（子目录/技术附件里的仍归 tech）
+    if (str(spec_format).lower() in ("html", "htm")
+            and ext in (".html", ".htm") and "/" not in rel
+            and not rel.startswith("_")):
+        return "read"
     if ext in _TECH_EXT or any(k in low for k in _TECH_NAME):
         return "tech"
     if top in _TECH_DIR:
@@ -704,17 +720,26 @@ def _output_bucket(rel, ext):
     return "tech"
 
 
-def _pick_must_read(names):
+def _pick_must_read(names, spec_format=""):
     """挑出「唯一必读」那份**正文**。
 
     2026-11-18 改口径：先剔掉导读类派生件，再按
     「交付目录里的正文（可网页预览的 .md 优先，同名 docx 次之）→ 文件名带正文档词
     → 旧交付包最长 md → 只有表格时用表格 → 兜底」挑一份。
     整批只剩导读时退回导读（总比挑空强），但不主动往那儿指。
+
+    2026-11-24 追加：交付形态是 HTML 应用时，根目录那份主 HTML 就是唯一必读，
+    优先于任何 md（否则第一版 Word 转的 md 又会抢回必读位）。
     """
     pool = [n for n in names if not _is_guide(n)]
     if not pool:
         return names[0] if names else ""
+    # ⓪ 交付形态＝HTML：根目录主 HTML 直接当必读（跳过下面所有 md 优先规则）
+    if str(spec_format).lower() in ("html", "htm"):
+        htmls = [n for n in pool if "/" not in n and n.lower().endswith((".html", ".htm"))
+                 and not n.startswith("_")]
+        if htmls:
+            return sorted(htmls, key=len)[0]
     # ① 交付目录（报告/交付/docs…）里的 .md：能直接出 HTML 审阅版，最省需求方的事
     md_main = [n for n in pool
                if n.lower().startswith(_MAIN_DIR) and n.lower().endswith(".md")]
@@ -742,6 +767,102 @@ def _pick_must_read(names):
     return pool[0]
 
 
+def _agent_trace(s, must_read=""):
+    """各关口的工作留痕：只报档案里真留下了证据的，没跑过就明说没跑。
+
+    2026-11-22 需求方：「各个位置都有不同的 agent 守门，结果页要能看到自检 agent
+    判了什么、依据是什么」。数据全部来自需求会话档案，不新造判定。
+    """
+    steps = []
+
+    def add(key, name, role, verdict, basis, items=None):
+        steps.append({"key": key, "name": name, "role": role,
+                      "verdict": str(verdict), "basis": [str(x) for x in basis if x],
+                      "items": items or []})
+
+    # ① 出纪要 → 逐条分流
+    if s.get("digest_path") or s.get("digest_items"):
+        n = len(s.get("digest_items") or [])
+        add("digest", "① 出纪要 · 分流", "写手",
+            f"已出纪要，拆出 {n} 条待分流",
+            [f"分流条目 {n} 条", f"纪要文件：{os.path.basename(str(s.get('digest_path') or ''))}"
+             if s.get("digest_path") else ""])
+
+    # ② 需求分析 / 追问
+    ah = [x for x in (s.get("ask_history") or []) if isinstance(x, dict)]
+    d = s.get("draft") or {}
+    if ah or d:
+        last = ah[-1] if ah else {}
+        basis = []
+        if d.get("交付物"):
+            basis.append("交付物：" + str(d["交付物"])[:160])
+        if d.get("验收标准"):
+            basis.append("验收标准：" + str(d["验收标准"])[:240])
+        if last.get("answer"):
+            basis.append("最后一轮回答：" + str(last["answer"])[:200])
+        add("analyst", "② 需求分析 · 追问", "分析员",
+            (f"追问 {len(ah)} 轮后出需求稿" if ah else "已出需求稿"), basis)
+
+    # ③ 派活执行
+    exec_label = {"codex": "Codex", "dsh": "DSH",
+                  "workbuddy": "WorkBuddy 内置"}.get(
+                      str(s.get("executor") or ""), str(s.get("executor") or "外部执行器"))
+    ebasis = [f"执行器：{exec_label}",
+              f"产出文件 {len(s.get('output_files') or [])} 份"]
+    if s.get("redo_executor_note"):
+        ebasis.append(str(s["redo_executor_note"])[:160])
+    if s.get("workbuddy_fallback"):
+        ebasis.append("执行器没产出，已切 WorkBuddy 内置补出稿")
+    if s.get("exec_failed"):
+        ebasis.append("执行未产出，卡上已如实标注")
+    add("executor", "③ 派活执行", exec_label,
+        "已出稿" if not s.get("exec_failed") else "执行未产出", ebasis)
+
+    # ④ 产出自检（需求方最关心的那一道）
+    ar = [x for x in (s.get("artifact_review") or [])
+          if isinstance(x, dict) and x.get("name")]
+    rnd = int(s.get("self_review_round") or 0)
+    if rnd or ar:
+        fails = [x for x in ar if not x.get("pass")]
+        npass = len(ar) - len(fails)
+        if not ar:
+            verdict = f"自检第 {rnd} 轮（档案未留逐份判定）"
+        elif not fails:
+            verdict = f"第 {rnd} 轮逐份通过，自检未发现明显问题，已转人工批阅"
+        elif rnd >= 3:
+            verdict = f"第 {rnd} 轮仍卡在 {len(fails)} 份未达标，已转人工处理"
+        else:
+            verdict = f"第 {rnd} 轮判定 {len(fails)} 份未达标，已打回重做"
+        basis = [f"逐份判定：通过 {npass} 份 / 未通过 {len(fails)} 份"]
+        main = next((x for x in ar if x.get("name") == must_read), None)
+        if main:
+            issues = [str(x) for x in (main.get("issues") or []) if str(x).strip()]
+            basis.append(f"主文档《{main['name']}》："
+                         + ("通过" if main.get("pass") else "未通过")
+                         + ("；依据：" + "；".join(issues[:3]) if issues else ""))
+        hist = [str(x).strip() for x in (s.get("review_issues_log") or [])
+                if str(x).strip()]
+        if hist:
+            basis.append(f"历轮问题留痕 {len(hist)} 条，最近一条：{hist[-1][:160]}")
+        items = [{"name": x["name"], "pass": bool(x.get("pass")),
+                  "issues": [str(i)[:240] for i in (x.get("issues") or [])[:3]]}
+                 for x in ar]
+        # 主文档排最前，其次未通过的，方便需求方一眼看到「哪份没过、为什么」
+        items.sort(key=lambda x: (x["name"] != must_read, x["pass"], x["name"]))
+        add("reviewer", "④ 产出自检", "评审员", verdict, basis, items)
+
+    # ⑤ 批阅中核实（需求方问过「回答我的是哪个 AI」）
+    vl = [x for x in (s.get("verify_log") or [])
+          if isinstance(x, dict) and x.get("q")]
+    if vl:
+        v = vl[-1]
+        add("verifier", "⑤ 批阅核实", str(v.get("answer_who") or "核实员"),
+            f"核实 {len(vl)} 次，卡仍留在待批阅",
+            [f"最近一问：{str(v.get('q'))[:160]}",
+             f"回答：{str(v.get('a') or '')[:200]}"])
+    return steps
+
+
 def read_req_output(rid):
     """读流水线需求的产出文件内容（文本类直接返回，供工作台批阅页展示）。
 
@@ -754,50 +875,68 @@ def read_req_output(rid):
     da = _pipeline()
     s = da._load(rid)
     out_dir = s.get("output_dir") or ""
-    files = []
-    truncated = False
+    # 2026-11-24 需求方：交付形态在第二次需求里改成了 HTML 应用（spec_override），
+    # 但展示层还按老的「md 正文优先」挑必读，结果只看到第一版 Word 方案。
+    # 把档案里声明的交付形态带进分档和必读选择；没有声明的单子行为完全不变。
+    spec_format = str((s.get("spec_override") or {}).get("format")
+                      or s.get("deliver_format") or "")
+    # 2026-11-22 需求方截图：必读又指回「一页纸导读」。病根不是 _pick_must_read，
+    # 而是「技术附件」先被 os.walk 扫到，47 个附件吃光 50 个名额，正文根本没进清单。
+    # 改成先按 read / ref / tech 三档收齐路径，再按「人读优先」取前 50 条，
+    # 且只对入选文件读正文（原来给全部文件读内容，白做）。
+    candidates = []
+    scanned_out = False
     if out_dir and os.path.isdir(out_dir):
         for root, dirs, names in os.walk(out_dir):
             dirs[:] = [d for d in dirs
                        if not d.startswith("_") and d not in da.OUTPUT_JUNK_DIRS]
             for f in sorted(names):
-                if f.startswith("_"):
-                    continue
-                if len(files) >= 50:
-                    truncated = True
+                if f.startswith("_") or f.startswith("~$") or f.startswith("."):
+                    continue  # Office 临时锁文件/隐藏文件不是交付物
+                if len(candidates) >= 20000:   # 极端目录兜底，不再无限扫
+                    scanned_out = True
                     break
                 p = os.path.join(root, f)
                 rel = os.path.relpath(p, out_dir).replace("\\", "/")
                 ext = os.path.splitext(f)[1].lower()
-                item = {"name": rel, "path": p,
-                        "bucket": _output_bucket(rel, ext),
-                        "preview": ext in (".md", ".txt", ".csv", ".json", ".html", ".htm",
-                                           ".xlsx", ".xlsm", ".xls")}
-                if ext in (".xlsx", ".xlsm", ".xls"):
-                    # 2026-11-10 需求方：「Excel 也可以用 HTML 展示出来吧」。
-                    # 二进制不往卡片里塞，只给规模摘要；正文由 /api/req_sheet 渲染成网页版。
-                    item["sheet"] = True
-                    try:
-                        if os.path.getsize(p) > 8 * 1024 * 1024:
-                            item["content"] = "表格较大（>8MB），点「📊 网页版」查看。"
-                        else:
-                            ns, rows, cols = da.xlsx_summary(p)
-                            item["content"] = (f"表格已转成网页版，点「📊 网页版」直接看："
-                                               f"{ns} 个 sheet，约 {rows} 行 × {cols} 列。")
-                    except Exception as e:
-                        item["content"] = f"（表格解析失败：{e}）"
-                elif ext in (".md", ".txt", ".csv", ".json"):
-                    try:
-                        item["content"] = open(p, encoding="utf-8", errors="replace").read()[:20000]
-                    except Exception as e:
-                        item["content"] = f"（读取失败：{e}）"
-                elif ext in (".html", ".htm"):
-                    item["content"] = None  # 交付页本身就是 HTML，预览走 raw 直出
-                else:
-                    item["content"] = None  # 二进制，只给路径
-                files.append(item)
-            if truncated:
+                candidates.append((rel, p, ext, _output_bucket(rel, ext, spec_format)))
+            if scanned_out:
                 break
+    picked = []
+    for bucket in ("read", "ref", "tech"):
+        room = 50 - len(picked)
+        if room <= 0:
+            break
+        picked += [x for x in candidates if x[3] == bucket][:room]
+    truncated = len(candidates) > len(picked)
+    files = []
+    for rel, p, ext, bucket in picked:
+        item = {"name": rel, "path": p, "bucket": bucket,
+                "preview": ext in (".md", ".txt", ".csv", ".json", ".html", ".htm",
+                                   ".xlsx", ".xlsm", ".xls")}
+        if ext in (".xlsx", ".xlsm", ".xls"):
+            # 2026-11-10 需求方：「Excel 也可以用 HTML 展示出来吧」。
+            # 二进制不往卡片里塞，只给规模摘要；正文由 /api/req_sheet 渲染成网页版。
+            item["sheet"] = True
+            try:
+                if os.path.getsize(p) > 8 * 1024 * 1024:
+                    item["content"] = "表格较大（>8MB），点「📊 网页版」查看。"
+                else:
+                    ns, rows, cols = da.xlsx_summary(p)
+                    item["content"] = (f"表格已转成网页版，点「📊 网页版」直接看："
+                                       f"{ns} 个 sheet，约 {rows} 行 × {cols} 列。")
+            except Exception as e:
+                item["content"] = f"（表格解析失败：{e}）"
+        elif ext in (".md", ".txt", ".csv", ".json"):
+            try:
+                item["content"] = open(p, encoding="utf-8", errors="replace").read()[:20000]
+            except Exception as e:
+                item["content"] = f"（读取失败：{e}）"
+        elif ext in (".html", ".htm"):
+            item["content"] = None  # 交付页本身就是 HTML，预览走 raw 直出
+        else:
+            item["content"] = None  # 二进制，只给路径
+        files.append(item)
     # 人读文档按「必读优先」排：先看我 > 00_ > 数字序号 > 其它
     def _rank(x):
         n = x["name"].lower()
@@ -822,13 +961,15 @@ def read_req_output(rid):
         "read": len(read_files),
         "ref": len(ref_files),
         "tech": len(tech_files),
-        "must_read": _pick_must_read([x["name"] for x in read_files]),
+        "must_read": _pick_must_read([x["name"] for x in read_files], spec_format),
         # 派生导读件单独给前端当「想看速览」小链接，不占必读位
         "guide_file": guides[0] if guides else "",
     }
     return {"ok": True, "id": rid, "status": s.get("status"),
             "files": read_files + ref_files + tech_files,
-            "guide": guide, "truncated": truncated}
+            "guide": guide, "truncated": truncated,
+            # 2026-11-22：各关口留痕（含自检判定与依据），前端结果页直接展示
+            "agent_trace": _agent_trace(s, guide["must_read"])}
 
 
 # ---------------------------------------------------------------------------
@@ -997,6 +1138,128 @@ def _correct_stats(rid, pairs, targets, loc):
     return st, per
 
 
+_OB_SIM_FLOOR = 0.90   # 版本护栏：低于此相似度视为「另一次转写的稿子」，只按词替换、不整份覆盖
+
+
+def _ob_find_transcript(transcript_path):
+    """按 _原始素材.md 首部「来源：xxx.m4a」在 OB 录音转写目录里找同名存档。
+    文件名可能被人工改过（Who 写错字那种），先精确匹配，再按去掉空白比对。"""
+    if not transcript_path or not os.path.isfile(transcript_path):
+        return ""
+    if not os.path.isdir(OB_TRANSCRIPT_DIR):
+        return ""
+    try:
+        with open(transcript_path, encoding="utf-8", errors="ignore") as f:
+            head = f.read(600)
+    except OSError:
+        return ""
+    m = re.search(r"来源：(.+)", head)
+    if not m:
+        return ""
+    stem = os.path.splitext(m.group(1).strip())[0].strip()
+    if not stem:
+        return ""
+    p = os.path.join(OB_TRANSCRIPT_DIR, stem + ".md")
+    if os.path.isfile(p):
+        return p
+    key = re.sub(r"\s+", "", stem)
+    for f in os.listdir(OB_TRANSCRIPT_DIR):
+        if f.lower().endswith(".md") and re.sub(r"\s+", "", os.path.splitext(f)[0]) == key:
+            return os.path.join(OB_TRANSCRIPT_DIR, f)
+    return ""
+
+
+def _ob_split(text):
+    """拆 frontmatter 与正文；无 frontmatter 返回 ("", 原文)。"""
+    m = re.match(r"^---\n([\s\S]*?)\n---\n", text)
+    if not m:
+        return "", text
+    return m.group(1), text[m.end():]
+
+
+def _ob_stamp(fm, rid, hits, mode):
+    """frontmatter 留痕：同一组字段只保留最新一次修正，便于回看是哪次纠错改的。"""
+    lines = [] if not fm else [
+        x for x in fm.splitlines()
+        if not x.startswith(("corrected_at:", "corrected_req:", "corrected_mode:"))]
+    lines += [f"corrected_at: {now_str()}",
+              f"corrected_req: {rid}",
+              f"corrected_mode: {mode}（{hits} 处）"]
+    return "\n".join(lines)
+
+
+def _ob_sync_transcript(rid, transcript_path, pairs, bdir, dry=False):
+    """把工作台改正后的转写同步回 OB 权威存档（2026-12-06 需求方选 A）。
+    - 同一版转写（相似度≥0.90）→ 整份覆盖正文，保证与工作台看到的一字不差；
+    - 不同版转写（早期旧引擎稿）→ 只按「旧词→新词」替换，不整份覆盖，避免把细粒度稿降级；
+    - 写前备份到本卡 _纠错备份/<时间戳>/ob_transcript.md，退回时一并还原。
+    失败只返回 skipped，不影响主流程（纪要/转写/Q 卡照常改完）。"""
+    ob = _ob_find_transcript(transcript_path)
+    if not ob:
+        return {"skipped": "OB 里没有同名转写稿，未同步"}
+    try:
+        with open(ob, encoding="utf-8", errors="ignore") as f:
+            old = f.read()
+        with open(transcript_path, encoding="utf-8", errors="ignore") as f:
+            src = f.read()
+    except OSError as e:
+        return {"skipped": f"读取失败：{e}"}
+    ofm, obody = _ob_split(old)
+    _, sbody = _ob_split(src)
+    sbody = re.sub(r"^#\s.*\n", "", sbody, count=1)          # 去掉「# REQ… 原始素材」抬头
+    sbody = re.sub(r"^\s*来源：.*\n", "", sbody, count=1)
+    sbody = re.sub(r"^\s*-{3,}\s*\n", "", sbody, count=1)    # 抬头下面的分隔线
+    sbody = sbody.strip("\n")
+    flat = lambda t: re.sub(r"\s+", "", t)
+    if flat(obody.strip("\n")) == flat(sbody):
+        return {"skipped": "OB 已是最新，无需同步", "path": ob}
+    # 版本护栏要拿「纠正前」的转写稿跟 OB 比：纠正后正文已经变了，短稿会把相似度拉低误判
+    pre_body = sbody
+    pre_p = os.path.join(bdir, "transcript.md")
+    if os.path.isfile(pre_p):
+        try:
+            with open(pre_p, encoding="utf-8", errors="ignore") as f:
+                pre_body = _ob_split(f.read())[1]
+            pre_body = re.sub(r"^#\s.*\n", "", pre_body, count=1)
+            pre_body = re.sub(r"^\s*来源：.*\n", "", pre_body, count=1)
+            pre_body = re.sub(r"^\s*-{3,}\s*\n", "", pre_body, count=1).strip("\n")
+        except OSError:
+            pre_body = sbody
+    same = difflib.SequenceMatcher(None, flat(obody.strip("\n")), flat(pre_body)).ratio()
+    if same >= _OB_SIM_FLOOR:
+        # 同版：整份覆盖；hits 按实际命中的错词次数报，方便回看改了多大范围
+        new_body, mode = sbody, "整份同步"
+        hits = sum(pre_body.count(a) for a, _ in pairs)
+    else:
+        new_body, mode, hits = obody.strip("\n"), "按词替换", 0
+        for a, b in pairs:
+            c = new_body.count(a)
+            if c:
+                new_body = new_body.replace(a, b)
+                hits += c
+        if not hits:
+            return {"skipped": "OB 稿与执行稿不是同一版，错词也没命中，未同步",
+                    "path": ob, "similarity": round(same, 4)}
+    if dry:      # 维护脚本预览用：算完结果就返回，不落备份、不写 OB
+        return {"path": ob, "mode": mode, "hits": hits,
+                "similarity": round(same, 4), "dry": True}
+    bak = os.path.join(bdir, "ob_transcript.md")
+    with open(bak, "w", encoding="utf-8") as f:
+        f.write(old)
+    if ofm:
+        out = "---\n" + _ob_stamp(ofm, rid, hits, mode) + "\n---\n\n" + new_body + "\n"
+    else:
+        out = new_body + "\n"
+    tmp = ob + ".correct-tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write(out)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, ob)
+    return {"path": ob, "backup": bak, "mode": mode, "hits": hits,
+            "similarity": round(same, 4)}
+
+
 def correct_preview(rid, pairs, targets):
     loc = _correct_locate(rid)
     st, per = _correct_stats(rid, pairs, targets, loc)
@@ -1036,6 +1299,15 @@ def correct_apply(rid, pairs, targets):
         os.replace(tmp, path)
         meta["files"][key] = {"path": path, "backup": bak}
 
+    # 转写改完紧接着同步 OB 权威存档（2026-12-06 选 A）
+    ob_info = {}
+    if targets.get("transcript") and loc.get("transcript"):
+        ob_info = _ob_sync_transcript(rid, loc["transcript"], pairs, bdir)
+        if ob_info.get("path"):
+            meta["files"]["ob_transcript"] = {"path": ob_info["path"],
+                                              "backup": ob_info.get("backup", "")}
+        meta["ob_sync"] = ob_info
+
     if targets.get("cards") and loc.get("card") and loc["idx"] >= 0:
         card = loc["card"]
         bak = os.path.join(bdir, "card.json")
@@ -1059,9 +1331,13 @@ def correct_apply(rid, pairs, targets):
 
     with open(os.path.join(bdir, "meta.json"), "w", encoding="utf-8") as f:
         json.dump(meta, f, ensure_ascii=False, indent=2)
+    msg = f"已改 纪要 {st['minutes']} 处 / 转写 {st['transcript']} 处 / 卡片 {st['cards']} 处"
+    if ob_info.get("path"):
+        msg += f"／OB 存档{ob_info['mode']} {ob_info['hits']} 处"
+    elif ob_info.get("skipped"):
+        msg += f"／OB 未同步：{ob_info['skipped']}"
     return {"ok": True, "id": rid, "stats": st, "per": per, "backup": ts,
-            "total": sum(st.values()),
-            "msg": f"已改 纪要 {st['minutes']} 处 / 转写 {st['transcript']} 处 / 卡片 {st['cards']} 处"}
+            "total": sum(st.values()), "ob": ob_info, "msg": msg}
 
 
 def correct_undo(rid, backup_id=""):
@@ -1101,6 +1377,20 @@ def correct_undo(rid, backup_id=""):
                 os.fsync(f.fileno())
             os.replace(tmp, path)
             restored.append(key)
+        elif key == "ob_transcript":
+            path = info.get("path") or ""
+            root = os.path.abspath(OB_TRANSCRIPT_DIR) + os.sep
+            if not path or not os.path.abspath(path).startswith(root):
+                continue    # 安全：只允许还原 OB 录音转写目录内的文件
+            with open(bak, encoding="utf-8") as f:
+                text = f.read()
+            tmp = path + ".undo-tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                f.write(text)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp, path)
+            restored.append("OB 转写")
         elif key == "cards":
             with open(bak, encoding="utf-8") as f:
                 card = json.load(f)
@@ -1371,6 +1661,7 @@ def _pipeline():
 
 def _lexicon():
     """转写词表模块（确认卡落规则用；不再提供词表管理 UI）"""
+    import sys
     if PIPELINE_DIR not in sys.path:
         sys.path.insert(0, PIPELINE_DIR)
     import transcript_lexicon
@@ -1509,7 +1800,7 @@ def handle_task_undo(req):
 
 
 def handle_rollback(req):
-    """回退一步：把已完成的卡/事项退回上一个人力决策点（2026-12-02 [[owner]] 定）。
+    """回退一步：把已完成的卡/事项退回上一个人力决策点（2026-12-02 需求方定）。
 
     scope=req  需求卡 → 退回待审/追问/待阅队列，会话落到人工决策点，旧产物另存 _旧版
     scope=task 事项   → 已完成回进行中、已终止回待处理

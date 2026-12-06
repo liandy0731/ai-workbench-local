@@ -6,7 +6,7 @@
 全程临时目录 + 打桩，不碰真实 pending_review.json、不开真终端、不改需求状态机。
 """
 import io
-from identity import R  # 身份文案脱敏层
+from identity import R  # 身份文案脱敏层（真名从本地 config.json 读）
 import json
 import os
 import shutil
