@@ -20,7 +20,7 @@
 - 归档条目不进 _run_round / 不进待审队列 / 不派执行器。
 """
 import os
-from identity import R  # 身份文案脱敏层
+from identity import R  # 身份文案脱敏层（真名从本地 config.json 读）
 import re
 import json
 from datetime import datetime
@@ -183,7 +183,10 @@ def validate_decision(decision):
         route = "digest"
     doc_kind = str(d.get("doc_kind") or "").strip()
     if doc_kind not in DOC_ORDER:
-        doc_kind = "summary"
+        # 2026-12-08：没传/传错形态就留空，交给 auto_digest 按素材来源自己定
+        # （录音→会议纪要）。原先在这里兜底 summary，前端一漏传录音就被重出成
+        # 「内容总结」，正文格式变了、时间戳也全带回来了。
+        doc_kind = ""
     picks = d.get("segments") or []
     if not isinstance(picks, list):
         picks = []
@@ -200,6 +203,7 @@ def validate_decision(decision):
         except (TypeError, ValueError):
             continue
     return {"route": route, "doc_kind": doc_kind, "segments": clean,
+            "doc_kind_explicit": bool(d.get("doc_kind_explicit")),
             "note": str(d.get("note") or "").strip()[:500]}
 
 
@@ -232,10 +236,12 @@ def deliverable_spec(doc_kind):
                 "每条内容都能回溯到原文（带时间戳/出处）；存疑处标「未核实」。")
     if doc_kind == "chat_digest":
         return ("按原文话题整理聊天记录：内容汇总 + 精髓提炼，"
-                "分「要点 / 结论 / 待确认 / 原话摘录」四块，不添加原文没有的信息。",
-                "一份内容汇总与精髓提炼（要点 / 结论 / 待确认 / 原话摘录）",
-                "每条要点都能回溯到原文原话与时间；人名、数字、时间以原文为准；"
-                "存疑处标「未核实」并给出原文位置；不得推断未读到的附件内容。")
+                "分「要点 / 结论 / 待确认 / 原话摘录」四块，文末附「素材范围」，"
+                "不添加原文没有的信息，条目内不逐条挂时间。",
+                "一份内容汇总与精髓提炼（要点 / 结论 / 待确认 / 原话摘录 / 素材范围）",
+                "每条要点能回溯到原文原话，但不带逐条时间戳；人名、数字、时间以原文为准，"
+                "整份素材的时间跨度统一写在文末「素材范围」；存疑处标「未核实」并给出原文位置；"
+                "不得推断未读到的附件内容。")
     if doc_kind == "essence":
         return ("提炼原素材的精髓：核心观点、关键判断、可执行结论，"
                 "每条附原文出处，不铺陈过程。",
@@ -246,7 +252,12 @@ def deliverable_spec(doc_kind):
             "每条内容都能回溯到原文；存疑处明确标注，不擅自推断。")
 
 
-def digest_system(doc_kind, with_dispatch=False):
+def default_digest(doc_kind):
+    """代码里的默认出稿提示词（工作台「设置 · 提示词」的恢复默认就回到这里）。
+
+    2026-12-09：正文抽出来单独成函数，供 prompts.py 做默认值；
+    实际调用走 digest_system()，它优先读设置里的可编辑版本。
+    """
     label = DOC_KIND_LABELS.get(doc_kind, "内容总结")
     # 2026-12-02：会议纪要的出处口径跟别的整理稿相反——时间戳只进⑤附录和分流清单，
     # 正文一条都不许挂。原先所有 doc_kind 共用「每条要点标时间戳」这条，把
@@ -260,6 +271,22 @@ def digest_system(doc_kind, with_dispatch=False):
             "## ⑤ 附：原文索引可选。议题按主题归并（最多 8 个），结论标"
             "「已定／倾向／未定」，待办四列（事项／负责人／截止时间／来源议题）。"
             "正文写能直接转发的结论，不逐句挂时间戳、不出现说话人编号。\n")
+    elif doc_kind == "chat_digest":
+        # 2026-12-12 需求方拍板方案A：聊天稿也按会议纪要口径来——正文读起来干净，
+        # 条目后面不再挂「（出处：某人，2026-12-12 17:03）」这种尾巴，
+        # 时间只留一处：文末「素材范围」写清谁在什么时间段说的。
+        # 旧规则（12-02 之前）是「每条要点都要标出处，聊天给说话人和时间」，
+        # 一条 26 项要点就挂 20 个时点 + 23 个日期，跟纪要正文禁止时间戳的口径打架。
+        rule2 = ("2. 条目内不挂时间：不写「（出处：某人，某日某时）」「（核对时间）」「[mm:ss]」"
+                 "这类尾巴；出处一律收进文末「## 素材范围」一节，"
+                 "写清谁在什么时间段说的、素材从哪来；\n")
+        extra_minutes = R(
+            "\n【聊天稿硬规格·正文】四块顺序不变："
+            "## 要点、## 结论、## 待确认、## 原话摘录；"
+            "文末另起一节「## 素材范围」，一行写清参与人、消息时间跨度"
+            "（如 2026-12-12 17:03—18:50）、附件与外部核对来源。"
+            "正文条目里一条时间都不许挂，人名只留在「原话摘录」和必要的主语里；"
+            "回溯靠文末这一节，不靠每条挂尾巴。\n")
     else:
         rule2 = ("2. 每条要点都要标出处（录音给时间戳、聊天给说话人和时间、文档给原文位置）；\n")
         extra_minutes = ""
@@ -273,6 +300,19 @@ def digest_system(doc_kind, with_dispatch=False):
             "也不要生成任何代码或方案；\n"
             "5. 直接输出完整 Markdown 正文，不要包在代码块里，不要写开场白。")
             + extra_minutes)
+    return base
+
+
+def digest_system(doc_kind, with_dispatch=False):
+    """实际出稿用的系统提示：设置里改过就用改过的，没改就用 default_digest。"""
+    base = ""
+    try:
+        import prompts
+        base = prompts.prompt_of(f"digest.{doc_kind}") or ""
+    except Exception:
+        base = ""
+    if not base.strip():
+        base = default_digest(doc_kind)
     if not with_dispatch:
         return base
     return base + R("\n\n6. 正文写完后，另起一段，**原样**输出分流清单（前端会隐藏掉，[[owner]]靠它拍板）：\n") \
@@ -281,7 +321,7 @@ def digest_system(doc_kind, with_dispatch=False):
 
 # 「按事拆」清单规则（2026-11-11 需求方纠正：一件事务拆成十条）。
 # 纪要出稿顺手拆条、以及事后重拆（rebuild_dispatch_items）共用这一份口径。
-def dispatch_block_spec():
+def default_dispatch_block_spec():
     return (
         f"{DISPATCH_BEGIN}\n"
         '[{"no":"Q1","title":"这一件事要交付什么/要解决什么（不超过 30 字）",'
@@ -304,6 +344,16 @@ def dispatch_block_spec():
         "· due 只在原文明确说了时间时填（如 11-20 / 月底），没说就留空，不许自己编；\n"
         "· quote 必须是原文里真实存在的一句，不许改写、不许概括；\n"
         "· 严格合法 JSON，不要注释、不要尾逗号，不要用中文引号。")
+
+
+def dispatch_block_spec():
+    """实际用的清单规则：设置里改过就用改过的，没改就用默认那份。"""
+    try:
+        import prompts
+        t = prompts.prompt_of("dispatch.rule") or ""
+    except Exception:
+        t = ""
+    return t if t.strip() else default_dispatch_block_spec()
 
 
 def rebuild_system():

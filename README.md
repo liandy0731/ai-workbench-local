@@ -1,6 +1,6 @@
 # ai-workbench-local
 
-本机运行的「智能工作台」**全量代码快照**。公开仓库。当前版本：`v2026.12.06-2310`（快照时间：2026-12-06 23:10）。
+本机运行的「智能工作台」**全量代码快照**。公开仓库。当前版本：`v2026.12.12-1938`（快照时间：2026-12-12 19:38）。
 
 > **第一次拿到这套仓库？** 先看 `docs/新人上手指南.md`：30 秒搞懂结构 → 建环境 → 填配置 → 改路径 → 起服务 → 日常怎么用。其余文档是深入阅读用。
 
@@ -144,5 +144,12 @@ python test_model_router.py --live          # 额外用真 key 给四角色各�
 - **交付形态为 HTML 时根目录主 HTML 当正文**：`_output_bucket / _pick_must_read` 增加 `spec_format` 参数，`spec_format=html` 时根目录那份 HTML 归「给人看」并优先必读，子目录/技术附件里的 HTML 仍归技术附件。
 - **测试**：`pipeline/tests/` 补齐到 **27 套**；`test_minutes_correct.py` 从 5 项扩到 **9 项**（新增 OB 同版整份同步、异版按词替换、OB 缺文件跳过、退回一并还原），仓库布局下直接跑全 PASS。
 - 顺手脱敏一处漏网手机号示例（`material_time.py` 文档字符串 → `13XXXXXXXXX`）。
+
+**12-12 补记（本次快照）**：
+
+- **聊天纪要也不再逐条挂时间**：`chat_digest`（微信聊天 · 内容汇总与精髓提炼）原沿用「每条要点都要标出处（聊天给说话人和时间）」，一条 26 项要点的聊天纪要会挂 20 个时点 + 23 个日期，与会议纪要「正文不挂时间戳」的口径互相打架。现给 `chat_digest` 单开分支（`intake_router.default_digest`）：条目内不写「（出处：某人，某日某时）」「（核对时间）」「[mm:ss]」这类尾巴，出处统一收进文末新增的 `## 素材范围` 一节（参与人、消息时间跨度、附件与外部核对来源）；`deliverable_spec("chat_digest")` 的任务 / 交付形态 / 保真要求三段同步改口径。会议纪要分支一行未动。
+- **新增 `pipeline/prompts.py`（提示词注册表）**：登记每个环节的提示词键、分组、用途与「必守片段」，`prompt_of()` 优先读 `config.json` 的 `prompts` 段，没配或读坏一律回落代码默认；`save/reset` 做必守校验（不能为空、默认里的 `[[变量]]` 必须保留、结构性片段不许删）。`intake_router` 的 `digest_system()` 与 `dispatch_block_spec()` 改为优先取设置里的覆盖版，取不到回落 `default_digest()` / `default_dispatch_block_spec()`。
+- **本快照的边界**：工作台侧的「设置 · 提示词」界面在 `workbench/serve.py`（该文件另有 12-09 起的累计改动待同步），本次只同步流水线侧代码；`prompts.py` 缺失时 `digest_system()` 会自动回落默认，不影响出稿。
+- **回归**：`pipeline/tests/test_c2_bridge.py` 220 项、`test_minutes_intake_spec.py` 12 项、`test_meeting_minutes.py` 65 项全绿（仓库布局下把测试副本放 `pipeline/` 根目录跑，绕开同目录依赖）。
 
 > ✅ 火山转写已在 2026-11-10 用真 key 端到端跑通：`audio.data` 本地 base64 直传被接口接受（官方文档虽只列 `audio.url`），不需要 TOS / IAM AK-SK；2.26MB / 约 2.5 分钟会议 10.7 秒出稿。key 必须是豆包语音新版控制台的 **UUID**，火山方舟的 `ark-` key 会报 `401 Invalid X-Api-Key`。详见 `docs/架构说明.md`。
